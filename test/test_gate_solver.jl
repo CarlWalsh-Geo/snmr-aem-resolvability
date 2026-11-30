@@ -29,6 +29,11 @@ include(joinpath(ROOT, "src", "aem_setup.jl"))
 include(joinpath(ROOT, "src", "occam_core.jl")); using .OccamCore
 include(joinpath(ROOT, "src", "aem_jac.jl"))
 const OUT = joinpath(HERE, "..", "data")
+# All four default tags (3, 2, 3S, 2S) resolve only once the generator's
+# own output directory is searched too: data/ has 3S and 2S but neither
+# 3 nor 2, so the hardcoded path above never resolved and this test
+# skipped in every run. See test/truthpath.jl.
+include(joinpath(HERE, "truthpath.jl"))
 
 const ARG = Dict{String,String}()
 let i = 1
@@ -47,7 +52,7 @@ note(n, p, m) = (push!(results, Res(n, p, m)); @printf("  [%s] %-28s %s\n", p ? 
 
 for tag in TAGS
     @printf("\n%s\ntag %s\n%s\n", "="^70, tag, "="^70); flush(stdout)
-    T = load(joinpath(OUT, "truth_murray$(tag).jld2"))
+    T = load(truth_path("truth_murray$(tag).jld2"))
     B = build_aem_jac(T, 123); aem = B.aem
     n = length(aem.ρ) - 1; ndata = length(aem.res)
     R = makeR1(n); m0 = fill(-2.0, n)

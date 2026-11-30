@@ -15,13 +15,18 @@ include(joinpath(ROOT, "src", "aem_setup.jl"))
 include(joinpath(ROOT, "src", "occam_core.jl")); using .OccamCore
 include(joinpath(ROOT, "src", "aem_jac.jl"))
 const OUT = joinpath(HERE, "..", "data")
+# data/ carries truth_murray3P and truth_murray3S but no truth_murray3,
+# so the hardcoded path above never resolved and this test skipped in
+# every run. truthpath.jl looks in data/, then where the generator
+# actually wrote it, then $SYNTH_TRUTH_DIR.
+include(joinpath(HERE, "truthpath.jl"))
 
 # Wrapped in a function on purpose. At top level, `fails += 1` inside a `for`
 # loop hits Julia's soft scope: `fails` becomes a NEW LOCAL each iteration, the
 # global stays 0, and `exit(fails == 0)` then reports PASS whatever happened.
 # Julia warns, but a warning in a log is how the last round of bugs survived.
 function main()
-T = load(joinpath(OUT, "truth_murray3.jld2"))
+T = load(truth_path("truth_murray3.jld2"))
 B = build_aem_jac(T, 123); aem, grid = B.aem, B.grid
 n = length(aem.ρ) - 1; zall = grid.zall; ndata = length(aem.res)
 R = makeR1(n); m0 = fill(-2.0, n)
