@@ -36,3 +36,13 @@ aem_soundings/
 fieldrun/example/*
 !fieldrun/example/README.md
 !fieldrun/example/SHA256SUMS
+
+# Report pages are OUTPUT, not source. tools/make_report.jl writes the .html and
+# the .json beside it from artefacts in outputs/ and gate_check/results/, both
+# of which are ignored here, so a page in the tree is a build product whose
+# inputs are not. Keep the generator, regenerate the page. See
+# tools/README_report.md for the command.
+figures/report_*.html
+figures/report_*.json
+figures/*_report.html
+figures/*_report.json
