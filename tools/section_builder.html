@@ -150,6 +150,12 @@
         <input type="number" id="g-m" min="1" max="3" step="0.05"></div>
       <div class="gfield"><label for="g-p">p_clay</label>
         <input type="number" id="g-p" min="0" max="4" step="0.1"></div>
+      <div class="gfield"><label for="g-sdphi"
+        title="log-normal scatter applied to phi within each unit. 0 means the built column is exactly the column drawn here. The shipped scenarios use 0.10.">sd log phi <span class="hint">?</span></label>
+        <input type="number" id="g-sdphi" min="0" max="0.5" step="0.01"></div>
+      <div class="gfield"><label for="g-sdclay"
+        title="log-normal scatter applied to the clay fraction within each unit. 0 means the built column is exactly the column drawn here. The shipped scenarios use 0.15.">sd log clay <span class="hint">?</span></label>
+        <input type="number" id="g-sdclay" min="0" max="0.5" step="0.01"></div>
       <button id="btn-reset" type="button">Reset to a generic section</button>
     </div>
   </header>
@@ -270,6 +276,23 @@
       // Defaulting to the shipped name meant opening this, nudging a slider and
       // building would overwrite the 2P truth.
       name:"my_section", zmax:200, m_archie:1.7, p_clay:1.5,
+      // ZERO, SO THE PAGE DRAWS WHAT BUILDS. These used to be written into the
+      // TOML as 0.10 and 0.15 with no control and no display, so
+      // SNMRAEMSynthetics applied correlated log-normal jitter the page never
+      // showed: on this very default the built aquitard came out at clay 0.68
+      // against the 0.60 drawn, phi 0.39 against 0.42, and theta_SMR moved
+      // with them. Anyone nudging a slider to hit a target theta_SMR was
+      // aiming at a number the build would not produce.
+      //
+      // The page cannot draw the jitter: it comes from a Cholesky draw on a
+      // squared-exponential kernel in gp_draw, and reproducing that in
+      // JavaScript to the 1e-9 the Julia tests hold it to is not a thing to
+      // attempt. So the honest fix is the other one -- default the scatter to
+      // zero, which makes the built column identical to the drawn one, and put
+      // the two deviations on screen so raising them is a decision rather than
+      // a surprise. The shipped scenarios' values (0.10 and 0.15) are in the
+      // tooltips.
+      sd_phi:0.0, sd_clay:0.0,
       // GENERIC, and deliberately not a named basin. This used to open on the
       // Murray Basin section -- Shepparton, Calivil, a clay aquitard, Renmark,
       // weathered Palaeozoic -- which made a particular stratigraphy look like
@@ -308,6 +331,11 @@
       return o;
     }catch(e){ return null; }
   }
+  // A section saved before these existed has neither key; treat that as 0 for
+  // the same reason the default is 0 -- a reopened section must build what it
+  // draws, not silently acquire the old hardcoded scatter.
+  function sdPhi(){ return isFinite(S.sd_phi) ? Math.max(0, S.sd_phi) : 0; }
+  function sdClay(){ return isFinite(S.sd_clay) ? Math.max(0, S.sd_clay) : 0; }
   function guessLith(u){
     if(u.phi < 0.05) return "fresh bedrock";
     if(u.phi < 0.09) return "saprock";
@@ -699,6 +727,18 @@
   // ── checks, mirroring the Julia validation ──────────────────────────────
   function drawChecks(){
     var is = [], i, u;
+    // THE ONE THING THIS PAGE CANNOT SHOW. With either deviation above zero,
+    // SNMRAEMSynthetics applies a correlated log-normal draw within each unit
+    // and the built column is NOT the column on screen. Measured on the
+    // generic default at the old hardcoded 0.10/0.15: the aquitard built at
+    // clay 0.68 against 0.60 drawn and phi 0.39 against 0.42, with theta_SMR
+    // following. That is a fine thing to want and a bad thing to not be told,
+    // so it is stated here whenever it is on.
+    if(sdPhi() > 0 || sdClay() > 0)
+      is.push(["w", "sd log phi "+fmt(sdPhi(),2)+" / sd log clay "+fmt(sdClay(),2)+
+                    ": the built column will differ from the one drawn here, by "+
+                    "roughly that much within each unit. Set both to 0 to build "+
+                    "exactly what you see."]);
     for(i=0;i<S.units.length;i++){
       u = S.units[i];
       if(!(u.phi > 0 && u.phi < 1)) is.push(["e", "unit "+(i+1)+": phi "+u.phi+" is not in (0,1)"]);
@@ -757,8 +797,10 @@
     L.push("[variability]");
     L.push("seed            = 20261012");
     L.push("corr_length     = 6.0");
-    L.push("log_sd_phi      = 0.10");
-    L.push("log_sd_clay     = 0.15");
+    L.push("log_sd_phi      = "+fmt(sdPhi(),2)+
+           (sdPhi() === 0 ? "        # 0: the built column is the column drawn" : ""));
+    L.push("log_sd_clay     = "+fmt(sdClay(),2)+
+           (sdClay() === 0 ? "        # 0: the built column is the column drawn" : ""));
     L.push("transition_min  = "+fmt(TRANSITION_MIN,1));
     L.push("transition_max  = "+fmt(TRANSITION_MAX,1));
     for(i=0;i<S.units.length;i++){
@@ -997,6 +1039,7 @@
   function g(id){ return document.getElementById(id); }
   g("g-name").value = S.name; g("g-zmax").value = S.zmax;
   g("g-m").value = S.m_archie; g("g-p").value = S.p_clay;
+  g("g-sdphi").value = sdPhi(); g("g-sdclay").value = sdClay();
   g("g-name").addEventListener("input", function(e){ S.name = e.target.value.replace(/\s+/g,"_"); drawToml(); save(); });
   g("g-zmax").addEventListener("change", function(e){
     // Clamp and WRITE THE CLAMPED VALUE BACK, rather than ignoring the entry
@@ -1012,6 +1055,14 @@
     if(isFinite(v)){ S.m_archie = v; drawCurves(); drawDerived(); drawToml(); save(); } });
   g("g-p").addEventListener("input", function(e){ var v = parseFloat(e.target.value);
     if(isFinite(v)){ S.p_clay = v; drawCurves(); drawDerived(); drawToml(); save(); } });
+  // Only the TOML and the warning change: the page cannot draw the jitter, so
+  // nothing on the column or the curves moves. drawChecks carries the notice.
+  [["g-sdphi","sd_phi"],["g-sdclay","sd_clay"]].forEach(function(t){
+    g(t[0]).addEventListener("input", function(e){
+      var v = parseFloat(e.target.value);
+      if(isFinite(v) && v >= 0){ S[t[1]] = v; drawChecks(); drawToml(); save(); }
+    });
+  });
 
   g("btn-add").addEventListener("click", function(){
     var i = sel < 0 ? S.units.length-1 : sel;
@@ -1038,6 +1089,7 @@
     S = defaultSection(); sel = 1;
     g("g-name").value = S.name; g("g-zmax").value = S.zmax;
     g("g-m").value = S.m_archie; g("g-p").value = S.p_clay;
+    g("g-sdphi").value = sdPhi(); g("g-sdclay").value = sdClay();
     render();
   });
   g("btn-copy").addEventListener("click", function(){
