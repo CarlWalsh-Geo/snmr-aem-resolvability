@@ -165,10 +165,12 @@ end
     # script meant to be run directly and documented that way. They are run as
     # what they are, and the exit status is the assertion.
     #
-    # OPT-IN, because they are slow: the gate solver alone loops four columns
-    # (3, 2, 3S, 2S) through full Occam solves and takes tens of minutes, which
-    # does not belong in a suite whose remaining 200-odd assertions finish in
-    # ninety seconds. RUN_SLOW_TESTS=1 turns them on.
+    # OPT-IN, because they are slow. MEASURED, not estimated: the gate solver
+    # loops four columns (3, 2, 3S, 2S) through full Occam solves and took
+    # 37 min 56 s wall on this machine, 24 of 24 checks passed, against the
+    # 97 seconds the rest of this suite takes. That is a 24x multiplier on the
+    # whole run for 24 assertions, which does not belong in a default suite.
+    # RUN_SLOW_TESTS=1 turns them on.
     @testset "standalone solver scripts" begin
         slow = get(ENV, "RUN_SLOW_TESTS", "") in ("1", "true", "yes")
         for (name, script, need) in
@@ -181,7 +183,7 @@ end
                 @printf("  SKIPPED %-26s needs %s; looked in:\n", name, need)
                 for c in truth_searched(need); @printf("      %s\n", c); end
             elseif !slow
-                @printf("  SKIPPED %-26s slow (tens of minutes); RUN_SLOW_TESTS=1 to run\n", name)
+                @printf("  SKIPPED %-26s slow (gate solver: 38 min measured); RUN_SLOW_TESTS=1 to run\n", name)
             else
                 @printf("  running %-26s as a subprocess (it calls exit())\n", name); flush(stdout)
                 t0 = time()
