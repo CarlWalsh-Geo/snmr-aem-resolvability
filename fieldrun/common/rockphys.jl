@@ -35,7 +35,7 @@ using Random, Statistics, LinearAlgebra
 # rounds, found here before anyone tried to run it. transform.jl is a
 # self-contained module with no includes and no absolute paths, so it moves as
 # one file.
-include(joinpath(@__DIR__, "transform.jl"))
+include(joinpath(@__DIR__, "..", "..", "core", "transform.jl"))
 using .Transform: corr_chol, draw_clay, draw_m, logistic,
                   P_CLAY, φ_MAX, σW_FLOOR, SIGMA_TOL, CLAY_MU, CLAY_SD, CLAY_CORR
 
