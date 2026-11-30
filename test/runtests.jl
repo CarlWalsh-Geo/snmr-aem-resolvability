@@ -134,7 +134,11 @@ end
             # below.
             ("Stage 3 integral",  "test_stage3_integral.jl",  String[]),
             ("aem retain_draws",  "test_retain_draws.jl",
-             ["fieldrun/common/fieldconfig.jl"]))
+             ["fieldrun/common/fieldconfig.jl"]),
+            # The agreement test at fixed lambda^2: what justifies keeping two
+            # solvers. Needs a Stage 0 artefact, which truthpath.jl resolves;
+            # the test skips loudly and names where it looked.
+            ("two solvers",       "test_two_solvers.jl",      String[]))
         f = joinpath(@__DIR__, script)
         # A bare *.jld2 name goes through the resolver; anything with a
         # separator is a literal path relative to the repository root.
