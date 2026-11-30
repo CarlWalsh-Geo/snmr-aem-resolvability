@@ -156,6 +156,8 @@
       <div class="gfield"><label for="g-sdclay"
         title="log-normal scatter applied to the clay fraction within each unit. 0 means the built column is exactly the column drawn here. The shipped scenarios use 0.15.">sd log clay <span class="hint">?</span></label>
         <input type="number" id="g-sdclay" min="0" max="0.5" step="0.01"></div>
+      <button id="btn-scatter" type="button"
+        title="With either deviation above zero, shade the range the scatter can move theta and sigma_bulk to. Exact +/-1 sigma bounds, not a drawn realisation: the build makes its own draw and this page cannot reproduce it.">show scatter</button>
       <button id="btn-reset" type="button">Reset to a generic section</button>
     </div>
   </header>
@@ -373,6 +375,9 @@
   // leaves nothing for the pore water, so sigma_w becomes unidentifiable and
   // the Archie inversion the analysis rests on has no solution.
   var CARRIES_MAX = 0.95, CLAY_FRAC_MAX = 0.95;
+  // SNMRAEMSynthetics.jl PHI_CLAMP. Mirrored here so the page cannot offer a
+  // porosity the build will quietly reduce.
+  var PHI_CLAMP = 0.5;
   function waterTerm(u, m){ return u.sw * Math.pow(u.phi * u.S, m); }
   function clayTerm(u){ return sclayOf(u) * u.clay; }
   function clayShare(u){
@@ -427,6 +432,49 @@
       clayName(u.sclay) + ". Free, not a mineral choice: the mineral values are "+
       "indicative, not measurements.";
   }
+
+  // ── what the scatter does, computed rather than drawn ───────────────────
+  //
+  // A BUTTON THAT DREW A REALISATION WOULD BE A PICTURE OF A COLUMN THAT WILL
+  // NOT HAPPEN, and that is worth spelling out because it is the obvious thing
+  // to build. The build's randomness is Julia's:
+  //
+  //   gp_draw   Cholesky of exp(-0.5((zi-zj)/corr)^2) + 1e-8 I, times
+  //             randn(Xoshiro(seed), n)
+  //   trans     tmin + (tmax-tmin)*rand(rng, nunits-1)  -- the boundary widths
+  //             are drawn too
+  //
+  // Reproducing that in JavaScript needs Xoshiro256++ with Julia's seeding AND
+  // its ziggurat randn, bit for bit. test_paper_3P already records that this
+  // reproduction is machine- and thread-dependent at the 1e-10 level between
+  // two JULIA runs. A JavaScript draw would be a different realisation with
+  // different boundary widths -- statistically similar, and wrong in every
+  // number, with nothing on screen to say which parts were real.
+  //
+  // What IS exact is the ENVELOPE. The jitter is multiplicative log-normal,
+  //   phi  = clamp(phi0  * exp(g*sd_phi),  0.005, PHI_CLAMP)
+  //   clay = clamp(clay0 * exp(g*sd_clay), 0,     1)
+  // with g a unit-variance field, so the +/-1 sigma bounds on each unit are
+  // phi0*exp(-+sd) and clay0*exp(-+sd) exactly, with no draw involved. theta
+  // and sigma_bulk are monotone in each, so their bounds come from the corner
+  // combinations. That answers the question a realisation is wanted for --
+  // does this scatter move theta enough to matter here -- and it cannot be
+  // mistaken for the column that will be built.
+  function phiJit(u, k){ return Math.min(PHI_CLAMP, Math.max(0.005, u.phi*Math.exp(k*sdPhi()))); }
+  function clayJit(u, k){ return Math.min(1, Math.max(0, u.clay*Math.exp(k*sdClay()))); }
+  // theta rises with phi and FALLS with clay, so its extremes are the opposite
+  // corners; sigma_bulk rises with both.
+  function thetaBand(u, p){
+    var lo = thetaSMR({phi:phiJit(u,-1), S:u.S, clay:clayJit(u,+1)}, p);
+    var hi = thetaSMR({phi:phiJit(u,+1), S:u.S, clay:clayJit(u,-1)}, p);
+    return [Math.min(lo,hi), Math.max(lo,hi)];
+  }
+  function sigBand(u, m){
+    var lo = sigmaBulk({phi:phiJit(u,-1), S:u.S, clay:clayJit(u,-1), sw:u.sw, sclay:sclayOf(u)}, m);
+    var hi = sigmaBulk({phi:phiJit(u,+1), S:u.S, clay:clayJit(u,+1), sw:u.sw, sclay:sclayOf(u)}, m);
+    return [Math.min(lo,hi), Math.max(lo,hi)];
+  }
+  function scatterOn(){ return (sdPhi() > 0 || sdClay() > 0) && S.show_scatter !== false; }
 
   function thetaSMR(u, p){ return u.phi * u.S * Math.pow(1 - u.clay, p); }
   function sigmaBulk(u, m){ return u.sw * Math.pow(u.phi * u.S, m) + sclayOf(u) * u.clay; }
@@ -617,6 +665,38 @@
       g.push('<rect x="'+CV_L+'" y="'+yA.toFixed(1)+'" width="'+(CV_W-CV_L-CV_R)+'" height="'+
              Math.max(1,(yB-yA)).toFixed(1)+'" fill="'+cssvar("--sel")+'" opacity="0.07"/>');
     }
+    // THE SCATTER ENVELOPE, and the gradational boundaries, both of which are
+    // differences between this page's stairs and the built column.
+    function band(xBase, w, bandOf, scale){
+      var d1 = [], d2 = [], i2, u2, y0, y1, b;
+      for(i2=0;i2<S.units.length;i2++){
+        u2 = S.units[i2]; y0 = yOf(u2.top); y1 = yOf(unitBot(i2)); b = bandOf(u2);
+        d1.push((i2===0?"M":"L")+(xBase+scale(b[0])*w).toFixed(1)+" "+y0.toFixed(1));
+        d1.push("L"+(xBase+scale(b[0])*w).toFixed(1)+" "+y1.toFixed(1));
+      }
+      for(i2=S.units.length-1;i2>=0;i2--){
+        u2 = S.units[i2]; y0 = yOf(u2.top); y1 = yOf(unitBot(i2)); b = bandOf(u2);
+        d2.push("L"+(xBase+scale(b[1])*w).toFixed(1)+" "+y1.toFixed(1));
+        d2.push("L"+(xBase+scale(b[1])*w).toFixed(1)+" "+y0.toFixed(1));
+      }
+      return d1.join(" ")+" "+d2.join(" ")+" Z";
+    }
+    if(scatterOn()){
+      g.push('<path d="'+band(xT, wT, function(u){return thetaBand(u,p);}, thScale)+
+             '" fill="'+cssvar("--theta")+'" opacity="0.16" stroke="none"/>');
+      g.push('<path d="'+band(xS, wS, function(u){return sigBand(u,m);}, sgScale)+
+             '" fill="'+cssvar("--sigma")+'" opacity="0.16" stroke="none"/>');
+    }
+    // The contacts are GRADATIONAL in the build, over a width drawn between
+    // transition_min and transition_max, so the step this page draws is never
+    // what gets built at a boundary. Shown as the extent that width can cover.
+    for(i=1;i<S.units.length;i++){
+      var yc = yOf(S.units[i].top), ylo = yOf(Math.max(0, S.units[i].top - TRANSITION_MAX/2)),
+          yhi = yOf(Math.min(S.zmax, S.units[i].top + TRANSITION_MAX/2));
+      g.push('<rect x="'+CV_L+'" y="'+ylo.toFixed(1)+'" width="'+(CV_W-CV_L-CV_R)+
+             '" height="'+Math.max(1,(yhi-ylo)).toFixed(1)+'" fill="'+cssvar("--line")+
+             '" opacity="0.10"/>');
+    }
     g.push('<text class="ax" x="'+xT+'" y="'+(CV_H-6)+'">0</text>');
     g.push('<text class="ax" x="'+(xT+wT)+'" y="'+(CV_H-6)+'" text-anchor="end">'+fmt(thMax,2)+'</text>');
     g.push('<text class="ulab" x="'+xT+'" y="9" fill="'+cssvar("--theta")+'">&#952; free water v/v</text>');
@@ -671,8 +751,16 @@
                   sel + 1 < S.units.length
                     ? "moves the contact below; the units under it keep their thicknesses"
                     : "the last unit runs to zmax, so this moves zmax", 1));
-    h.push(slider("u-phi","phi — porosity v/v", 0.01, 0.6, 0.01, u.phi,
-                  "fraction of bulk volume. Must be in (0,1).", 2));
+    // CEILING 0.5, NOT 0.6. SNMRAEMSynthetics clamps porosity to PHI_CLAMP =
+    // 0.5 on the way in -- `clamp.(phi0 .* exp.(g .* sd), 0.005, 0.5)` -- and
+    // that clamp applies even at sd = 0, where exp(0) = 1. Measured: a unit set
+    // to phi = 0.55 here built at 0.50, moving its theta_SMR from 0.1063 to
+    // 0.126 and sigma_bulk from 0.3687 to 0.3923, with nothing on screen
+    // saying so. A slider that reaches 0.6 was offering values the build
+    // silently refuses.
+    h.push(slider("u-phi","phi — porosity v/v", 0.01, PHI_CLAMP, 0.01, u.phi,
+                  "fraction of bulk volume. Capped at "+PHI_CLAMP+", which is the "+
+                  "clamp SNMRAEMSynthetics applies on the way in.", 2));
     h.push(slider("u-S","S — saturation", 0.05, 1, 0.01, u.S,
                   "fraction of that porosity holding water", 2));
     h.push(slider("u-clay","clay — matrix fraction", 0, CLAY_FRAC_MAX, 0.01, u.clay,
@@ -721,7 +809,14 @@
       '<span class="k">&sigma; from clay surfaces</span><span class="s">'+fmt(sc,4)+'</span>'+
       '<span class="k">&sigma;<sub>bulk</sub> total</span><span class="s">'+fmt(sb,4)+' S/m</span>'+
       '<span class="k">pore water as TDS</span><span>'+Math.round(u.sw*MGL_PER_SM).toLocaleString()+' mg/L</span>'+
-      '<span class="k">clay share of &sigma;<sub>bulk</sub></span><span>'+Math.round(100*sc/sb)+'%</span>';
+      '<span class="k">clay share of &sigma;<sub>bulk</sub></span><span>'+Math.round(100*sc/sb)+'%</span>'+
+      (scatterOn() ? (function(){
+        var tb = thetaBand(u, S.p_clay), sgb = sigBand(u, S.m_archie);
+        return '<span class="k">&theta; range from the scatter</span><span class="t">'+
+               fmt(tb[0],3)+' to '+fmt(tb[1],3)+'</span>'+
+               '<span class="k">&sigma;<sub>bulk</sub> range from the scatter</span><span class="s">'+
+               fmt(sgb[0],4)+' to '+fmt(sgb[1],4)+' S/m</span>';
+      })() : "");
   }
 
   // ── checks, mirroring the Julia validation ──────────────────────────────
@@ -742,6 +837,12 @@
     for(i=0;i<S.units.length;i++){
       u = S.units[i];
       if(!(u.phi > 0 && u.phi < 1)) is.push(["e", "unit "+(i+1)+": phi "+u.phi+" is not in (0,1)"]);
+      // A section saved while the slider still reached 0.6 can carry a value
+      // the build will clamp; the slider cannot reach it any more, so this is
+      // the only place it would surface.
+      if(u.phi > PHI_CLAMP) is.push(["e", "unit "+(i+1)+": phi "+fmt(u.phi,2)+
+        " exceeds "+PHI_CLAMP+" and the build will clamp it to "+PHI_CLAMP+
+        ", changing theta_SMR and sigma_bulk without warning. Lower it."]);
       if(!(u.clay >= 0 && u.clay <= 1)) is.push(["e", "unit "+(i+1)+": clay is not in [0,1]"]);
       if(!(u.sw > 0)) is.push(["e", "unit "+(i+1)+": sigma_w must be positive"]);
       if(!(sclayOf(u) > 0)) is.push(["e", "unit "+(i+1)+": sigma_clay must be positive"]);
@@ -1060,7 +1161,10 @@
   [["g-sdphi","sd_phi"],["g-sdclay","sd_clay"]].forEach(function(t){
     g(t[0]).addEventListener("input", function(e){
       var v = parseFloat(e.target.value);
-      if(isFinite(v) && v >= 0){ S[t[1]] = v; drawChecks(); drawToml(); save(); }
+      if(isFinite(v) && v >= 0){
+        S[t[1]] = v;
+        syncScatterBtn(); drawCurves(); drawDerived(); drawChecks(); drawToml(); save();
+      }
     });
   });
 
@@ -1085,6 +1189,23 @@
     if(S.units[0]) S.units[0].top = 0;
     sel = Math.min(sel, S.units.length-1); render();
   });
+  g("btn-scatter").addEventListener("click", function(){
+    S.show_scatter = !scatterOn();
+    syncScatterBtn(); drawCurves(); drawDerived(); drawChecks(); save();
+  });
+  function syncScatterBtn(){
+    var b = g("btn-scatter"), live = sdPhi() > 0 || sdClay() > 0;
+    b.disabled = !live;
+    b.textContent = !live ? "no scatter set"
+                  : scatterOn() ? "hide scatter" : "show scatter";
+    b.title = !live
+      ? "Both deviations are 0, so the built column is exactly the one drawn "+
+        "here and there is no scatter to show."
+      : "Exact +/-1 sigma bounds from the log-normal jitter, not a drawn "+
+        "realisation: the build makes its own draw, with its own boundary "+
+        "widths, and this page cannot reproduce either.";
+  }
+  syncScatterBtn();
   g("btn-reset").addEventListener("click", function(){
     S = defaultSection(); sel = 1;
     g("g-name").value = S.name; g("g-zmax").value = S.zmax;
