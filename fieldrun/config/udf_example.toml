@@ -36,12 +36,21 @@ npar       = 2
 minfree_gb = 7
 
 [paths]
-sites       = "example/sites.csv"
-snmr_meta   = "example/snmr_metadata.csv"
-snmr_dir    = "example/snmr"
-aem_sounds  = "example/aem/soundings"
-aem_nav     = "example/aem/nav_clip.parquet"
-aem_system  = "example/aem/system/UDF_AEM_Data"   # .des/.dfn/.prj share this stem
+# PLACEHOLDERS. This repository holds no field data, so the input paths name
+# where YOUR copy of the input set lives rather than a copy of it:
+#
+#   export FIELD_DATA=/path/to/field_archive/udf
+#
+# ${VAR} and $VAR are expanded from the environment; an unset variable is an
+# error naming the variable and the key, not a missing-file error. The files
+# the directory must contain are listed in fieldrun/example/README.md, with
+# their SHA-256 sums in fieldrun/example/SHA256SUMS.
+sites       = "${FIELD_DATA}/sites.csv"
+snmr_meta   = "${FIELD_DATA}/snmr_metadata.csv"
+snmr_dir    = "${FIELD_DATA}/snmr"
+aem_sounds  = "${FIELD_DATA}/aem/soundings"
+aem_nav     = "${FIELD_DATA}/aem/nav_clip.parquet"
+aem_system  = "${FIELD_DATA}/aem/system/UDF_AEM_Data"   # .des/.dfn/.prj share this stem
 outputs     = "outputs/udf_example"
 logs        = "logs/udf_example"
 
@@ -86,6 +95,14 @@ max_sep_m    = 200.0        # reject a site whose nearest sounding is further
 # interpretation at about 90 m. These values match src/prerun_config.jl exactly,
 # which is what puts the East Kimberley, Upper Darling and synthetic posteriors
 # on one grid so the three can be compared without an apples-to-oranges caveat.
+
+# How many post-burn-in trans-D draws go into sigma_draws. 0 keeps every one,
+# which is the default and what this run wants. The old hardcoded 200 kept 10%
+# of UD42's draws and 3% of UD21's for no reason -- the percentile bands are
+# computed before the thinning, and the per-draw kernel path uses only
+# [kernel] n_draws of them.
+retain_draws = 0
+
 [grid]
 nz         = 60
 zstart     = 1.0

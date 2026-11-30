@@ -1,3 +1,34 @@
+# occam_core.jl — the TESTING solver: lambda^2 is SUPPLIED by the caller.
+#
+# THE RULE, AND WHY THERE ARE TWO SOLVERS. Ruled 1 Dec 2026.
+#
+#   src/occam_core.jl             TESTING.     lambda^2 supplied. The gate walks
+#                                 a fixed ladder (10, 1, 0.1, 0.01), warm-starting
+#                                 each rung: the question is "does SOME model at
+#                                 this forced conductance fit", so the smoothing
+#                                 level is part of the question, not an outcome.
+#   fieldrun/common/occam_udf.jl  ESTIMATION.  One model, lambda^2 DISCOVERED by
+#                                 sweeping at every step; `trace[:l2]` reports it.
+#
+# The split is not a duplication to be tidied away. p_eff depends on lambda^2
+# explicitly, and aem_lib.jl's `calibrate_noise_twoterm` tunes the noise
+# convention factor until chi2/(ndata - p_eff) is 1 -- so p_eff is the
+# DENOMINATOR OF A CALIBRATION TARGET. Supplied lambda^2 would make the
+# delivered noise level follow the caller's choice of rung, and the gate's last
+# rung is 0.01, which that function's own docstring identifies as the overfit
+# end. occam_udf.jl's header carries the argument in full.
+#
+# WHAT JUSTIFIES KEEPING BOTH: test/test_two_solvers.jl, the agreement test at
+# FIXED lambda^2. Same operator, window, forced value, bounds and one lambda^2 --
+# both solvers must agree. The mathematics is one thing; the files differ only in
+# who chooses lambda^2. If that test fails they have drifted and one is wrong.
+#
+# DO NOT point the field path here to "unify" them. That was restructure stage 2
+# as first written ("delete occam_udf.jl"); it is withdrawn. Bounds were the
+# stated reason for the fork and are no longer a difference. lambda^2 is, and it
+# is the one that changes a published number.
+#
+# ---------------------------------------------------------------------------
 # occam_core.jl — the constrained Gauss-Newton ("constrained Occam") solver,
 # shared by occam_constrained.jl (the profile) and occam_coverage.jl (the
 # posterior-coverage audit). Lifted verbatim out of occam_constrained.jl so the
@@ -19,7 +50,7 @@ using Statistics, Printf, LinearAlgebra, SparseArrays
 using HiQGA.transD_GP
 const SK = transD_GP.SkyTEM1DInversion
 
-export chi2, makeR1, occam, occam_multi, setbounds!, getbounds
+export chi2, makeR1, occam, occam_multi, setbounds!, getbounds, with_bounds
 
 # The solver's clamp on log10 sigma. Held in Refs rather than as consts so the
 # open-edge check can lower the floor without editing the file: the question
@@ -29,6 +60,38 @@ const LO_REF = Ref(-3.0)
 const HI_REF = Ref(1.0)
 setbounds!(lo, hi) = (LO_REF[] = lo; HI_REF[] = hi; nothing)
 getbounds() = (LO_REF[], HI_REF[])
+
+"""
+    with_bounds(f, lo, hi)
+
+Run `f()` with the scalar bounds set to `lo, hi`, restoring what was set before
+whatever happens.
+
+Bounds here live in Refs, for the reason the comment above gives: the open-edge
+check lowers sigma_min to ask whether an edge is set by the data or by the
+floor, without editing the file. A caller that must not disturb global state
+could not use this solver at all, which is why the field solver takes its
+bounds as an argument. This wraps rather than replaces: a call that passes no
+bounds touches none of it and is the call it always was.
+
+try/finally, not a plain restore: the gate CATCHES solver exceptions and carries
+on to the next trial value, so an exception inside `f` would otherwise leave the
+floor where the caller moved it and the next solve would run against the wrong
+bound in silence.
+
+NOT REENTRANT, and neither is the Ref design it wraps -- nested or concurrent
+calls share one pair of Refs. Threading the bounds through as locals is the real
+fix and belongs with the rest of the solver's state.
+"""
+function with_bounds(f, lo, hi)
+    olo, ohi = LO_REF[], HI_REF[]
+    setbounds!(lo, hi)
+    try
+        f()
+    finally
+        setbounds!(olo, ohi)
+    end
+end
 const Λ2 = 10 .^ reverse(LinRange(-2.0, 7.0, 8))
 const ALPHAS = (1.0, 0.4)
 const Β2 = 0.1

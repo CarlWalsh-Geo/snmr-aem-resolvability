@@ -20,3 +20,29 @@ fieldrun/logs/
 
 # run_all.sh writes one log per stage here
 logs/
+
+# field data never enters the repository (standing rule). The field_prep
+# scripts read these from outside it; these patterns stop a stray copy.
+field_archive/
+*.parquet
+sites_udf.csv
+*_params.txt
+aem_soundings/
+
+# No field data in the repository, ever (standing rule). The input set is named
+# through ${FIELD_DATA} placeholders in the control files and lives outside the
+# tree; these patterns stop a copy being committed by accident. README.md and
+# SHA256SUMS under fieldrun/example are re-admitted: names and checksums only.
+fieldrun/example/*
+!fieldrun/example/README.md
+!fieldrun/example/SHA256SUMS
+
+# Report pages are OUTPUT, not source. tools/make_report.jl writes the .html and
+# the .json beside it from artefacts in outputs/ and gate_check/results/, both
+# of which are ignored here, so a page in the tree is a build product whose
+# inputs are not. Keep the generator, regenerate the page. See
+# tools/README_report.md for the command.
+figures/report_*.html
+figures/report_*.json
+figures/*_report.html
+figures/*_report.json

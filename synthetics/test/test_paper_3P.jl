@@ -28,11 +28,18 @@
 # it to run the check.
 using Test, JLD2
 
-let ref = get(ENV, "PAPER_3P_TRUTH",
-              joinpath(ROOT, "..", "synthetics", "outputs", "HYP_SYNTH",
-                       "truth_murray3P.jld2"))
-    if !isfile(ref)
-        @info "SKIPPED test_paper_3P: the stored truth is not available" ref
+# ROOT here is <repo>/synthetics, so the old default resolved to
+# <repo>/synthetics/outputs/ -- a directory this repository does not have. The
+# reference was present the whole time, one level up, and this test skipped in
+# every run. ../test/truthpath.jl does the looking.
+include(joinpath(ROOT, "..", "test", "truthpath.jl"))
+const _P3ROOT = normpath(joinpath(ROOT, ".."))
+let ref = let e = get(ENV, "PAPER_3P_TRUTH", "")
+        isempty(e) ? truth_path("truth_murray3P.jld2"; root = _P3ROOT) : e
+    end
+    if isempty(ref) || !isfile(ref)
+        @info("SKIPPED test_paper_3P: no stored truth in any known location",
+              searched = truth_searched("truth_murray3P.jld2"; root = _P3ROOT))
     else
         units, cfg = SNMRAEMSynthetics.load_config(
             joinpath(ROOT, "config", "paper_3P.toml"))

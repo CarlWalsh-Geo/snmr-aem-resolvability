@@ -20,6 +20,7 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 # Absolute, and captured here: synthetics/test/runtests.jl defines its OWN ROOT
 # (as synthetics/), which clobbers this one, so a later joinpath(ROOT, ...)
 # resolved to synthetics/fieldrun/... and the include failed.
+include(joinpath(@__DIR__, "truthpath.jl"))
 const FIELDRUN_DIR = joinpath(ROOT, "fieldrun")
 const FIELDCONFIG_TEST = let f = joinpath(FIELDRUN_DIR, "test", "test_fieldconfig.jl")
     isfile(f) ? f : ""
@@ -27,7 +28,25 @@ end
 const UDFSYSTEM_TEST = let f = joinpath(FIELDRUN_DIR, "test", "test_udf_system.jl")
     isfile(f) ? f : ""
 end
-if FIELDCONFIG_TEST != ""
+# THE FIELD INPUT SET IS NOT IN THIS REPOSITORY, so these two cannot run from a
+# clone alone. udf_system.jl parses the SkyTEM .des at load time and
+# cross-checks it there, which is the point of the test, and the .des is survey
+# data. [paths] in the shipped control file is ${FIELD_DATA}/..., so without
+# that variable load_config errors by design. Skip loudly -- the suite's rule
+# is that a test names what it needs and says when it is absent, never passes
+# vacuously.
+const HAVE_FIELD_DATA = let d = get(ENV, "FIELD_DATA", "")
+    d != "" && isdir(d) && isfile(joinpath(d, "sites.csv"))
+end
+if FIELDCONFIG_TEST != "" && !HAVE_FIELD_DATA
+    @info string("SKIPPED test_fieldconfig and test_udf_system: ",
+                 haskey(ENV, "FIELD_DATA") ?
+                   "FIELD_DATA=$(ENV["FIELD_DATA"]) has no sites.csv" :
+                   "FIELD_DATA is not set",
+                 ". The field input set is not held in this repository; see ",
+                 "fieldrun/example/README.md.")
+end
+if FIELDCONFIG_TEST != "" && HAVE_FIELD_DATA
     include(joinpath(FIELDRUN_DIR, "common", "fieldconfig.jl"))
     using .FieldConfig
     # udf_system.jl parses the .des at load time and now cross-checks it there,
@@ -79,9 +98,11 @@ end
     # The field workflow's control-file reader. Its README claimed its failure
     # paths were "each negative-tested" while nothing was committed; this is
     # that claim made true. No stage outputs or field data needed.
-    FIELDCONFIG_TEST == "" ||
+    # Both need the field input set, which this repository does not hold; the
+    # loud skip is printed above, where HAVE_FIELD_DATA is decided.
+    (FIELDCONFIG_TEST == "" || !HAVE_FIELD_DATA) ||
         @testset "fieldrun control file" begin include(FIELDCONFIG_TEST) end
-    UDFSYSTEM_TEST == "" ||
+    (UDFSYSTEM_TEST == "" || !HAVE_FIELD_DATA) ||
         @testset "fieldrun SkyTEM system" begin include(UDFSYSTEM_TEST) end
 
     # The T=1 slot in iteration order, which the replicate mixing gate is
@@ -144,17 +165,86 @@ end
     # do not, and the directory check hid the difference.
     for (name, script, needs) in (
             ("Stage 0 roundtrip", "test_stage0_roundtrip.jl", String[]),
-            ("gate solver",       "test_gate_solver.jl",      ["data/truth_murray3.jld2"]),
-            ("conductance constraint", "test_cond_constraint.jl", ["data/truth_murray3.jld2"]),
-            ("Stage 3 integral",  "test_stage3_integral.jl",  String[]))
+            # gate solver and conductance constraint are NOT here: they end with
+            # exit(), so `include`ing them kills this process. See SUBPROCESS
+            # below.
+            ("Stage 3 integral",  "test_stage3_integral.jl",  String[]),
+            # Brought across 1 Dec 2026. Each guards a convention that is
+            # easy to get wrong and silent when you do; the window one is
+            # the sharpest -- src/window.jl's header records that reading
+            # zsmr as 60 cell BOUNDARIES instead of 60 layer BOTTOMS gives
+            # 0.2786 on 3P where the answer is 0.2811, "small enough to look
+            # like a run-to-run difference and large enough to move a
+            # ceiling".
+            ("window convention", "test_window_convention.jl", String[]),
+            ("stage scripts load", "test_stage_loads.jl",      String[]),
+            ("run folders",       "test_run_folders.jl",       String[]),
+            ("refinement merge",  "test_refine_merge.jl",      String[]),
+            ("stage 2 pooling",   "test_stage2_pool.jl",       String[]),
+            ("stage 2 run folder","test_stage2_rundir.jl",     String[]),
+            ("soft-scope lint",   "test_soft_scope.jl",        String[]),
+            ("aem retain_draws",  "test_retain_draws.jl",
+             ["fieldrun/common/fieldconfig.jl"]),
+            # The agreement test at fixed lambda^2: what justifies keeping two
+            # solvers. Needs a Stage 0 artefact, which truthpath.jl resolves;
+            # the test skips loudly and names where it looked.
+            ("two solvers",       "test_two_solvers.jl",      String[]))
         f = joinpath(@__DIR__, script)
-        missing_inputs = [n for n in needs if !isfile(joinpath(ROOT, n))]
+        # A bare *.jld2 name goes through the resolver; anything with a
+        # separator is a literal path relative to the repository root.
+        resolve(n) = (occursin('/', n) || occursin('\\', n)) ?
+                     (isfile(joinpath(ROOT, n)) ? joinpath(ROOT, n) : "") :
+                     truth_path(n)
+        missing_inputs = [n for n in needs if isempty(resolve(n))]
         if !isfile(f)
             @printf("  SKIPPED %-26s script not present\n", name)
         elseif !isempty(missing_inputs)
             @printf("  SKIPPED %-26s needs %s\n", name, join(missing_inputs, ", "))
         else
             @testset "$name" begin; include(f); end
+        end
+    end
+
+    # ---- SUBPROCESS, because these two END WITH exit() -------------------
+    #
+    # test_gate_solver.jl and test_cond_constraint.jl are standalone scripts
+    # that finish with `exit(all(...) ? 0 : 1)`. Included here, a PASS calls
+    # exit(0) and takes this whole process with it: the suite stops at that
+    # point, reports success, and every test registered after it never runs.
+    # That is precisely "exit code 0 is not evidence" -- and it is how they
+    # behaved for one run after their inputs were made resolvable, truncating
+    # the suite at 24 checks with no Test Summary printed at all.
+    #
+    # They are not rewritten, because exiting with a status is correct for a
+    # script meant to be run directly and documented that way. They are run as
+    # what they are, and the exit status is the assertion.
+    #
+    # OPT-IN, because they are slow. MEASURED, not estimated: the gate solver
+    # loops four columns (3, 2, 3S, 2S) through full Occam solves and took
+    # 37 min 56 s wall on this machine, 24 of 24 checks passed, against the
+    # 97 seconds the rest of this suite takes. That is a 24x multiplier on the
+    # whole run for 24 assertions, which does not belong in a default suite.
+    # RUN_SLOW_TESTS=1 turns them on.
+    @testset "standalone solver scripts" begin
+        slow = get(ENV, "RUN_SLOW_TESTS", "") in ("1", "true", "yes")
+        for (name, script, need) in
+                (("gate solver",            "test_gate_solver.jl",    "truth_murray3.jld2"),
+                 ("conductance constraint", "test_cond_constraint.jl", "truth_murray3.jld2"))
+            f = joinpath(@__DIR__, script)
+            if !isfile(f)
+                @printf("  SKIPPED %-26s script not present\n", name)
+            elseif isempty(truth_path(need))
+                @printf("  SKIPPED %-26s needs %s; looked in:\n", name, need)
+                for c in truth_searched(need); @printf("      %s\n", c); end
+            elseif !slow
+                @printf("  SKIPPED %-26s slow (gate solver: 38 min measured); RUN_SLOW_TESTS=1 to run\n", name)
+            else
+                @printf("  running %-26s as a subprocess (it calls exit())\n", name); flush(stdout)
+                t0 = time()
+                ok = success(run(ignorestatus(`$(Base.julia_cmd()) --project=$(ROOT) $f`)))
+                @printf("  %-26s %s in %.0f s\n", name, ok ? "PASSED" : "FAILED", time() - t0)
+                @test ok
+            end
         end
     end
 end

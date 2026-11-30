@@ -69,7 +69,7 @@ WITHOUT EMI cancellation. See the CAUTION in the body; the order is now
 function udf_matfile(field_id)
     # TWO LAYOUTS. The GA delivery nests each site's products under
     # <site>/Processed/, and that is what this function expected. The two-site
-    # example shipped in fieldrun/example/snmr/ is FLAT -- SMR_UD21_noemi.mat
+    # UDF set supplied under $FIELD_DATA/snmr/ is FLAT -- the *_noemi.mat files
     # beside SMR_UD24_harmonic_removed_noemi.mat -- because only the preferred
     # product per site ships. Expecting only the archive layout meant the SNMR
     # stage could not read the data the repository ships with it: it failed with
@@ -87,7 +87,7 @@ function udf_matfile(field_id)
 
       [paths] snmr_dir must name either the GA archive, which nests each site
       under <site>/Processed/, or a flat directory of per-site .mat files as
-      fieldrun/example/snmr/ does.
+      the UDF set under $FIELD_DATA/snmr/ does.
     """)
     end
     isempty(cands) && error("""
