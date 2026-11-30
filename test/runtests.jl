@@ -133,6 +133,20 @@ end
             # exit(), so `include`ing them kills this process. See SUBPROCESS
             # below.
             ("Stage 3 integral",  "test_stage3_integral.jl",  String[]),
+            # Brought across 1 Dec 2026. Each guards a convention that is
+            # easy to get wrong and silent when you do; the window one is
+            # the sharpest -- src/window.jl's header records that reading
+            # zsmr as 60 cell BOUNDARIES instead of 60 layer BOTTOMS gives
+            # 0.2786 on 3P where the answer is 0.2811, "small enough to look
+            # like a run-to-run difference and large enough to move a
+            # ceiling".
+            ("window convention", "test_window_convention.jl", String[]),
+            ("stage scripts load", "test_stage_loads.jl",      String[]),
+            ("run folders",       "test_run_folders.jl",       String[]),
+            ("refinement merge",  "test_refine_merge.jl",      String[]),
+            ("stage 2 pooling",   "test_stage2_pool.jl",       String[]),
+            ("stage 2 run folder","test_stage2_rundir.jl",     String[]),
+            ("soft-scope lint",   "test_soft_scope.jl",        String[]),
             ("aem retain_draws",  "test_retain_draws.jl",
              ["fieldrun/common/fieldconfig.jl"]),
             # The agreement test at fixed lambda^2: what justifies keeping two
