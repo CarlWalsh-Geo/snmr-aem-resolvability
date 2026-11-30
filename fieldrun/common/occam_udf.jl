@@ -1,15 +1,99 @@
-# occam_udf.jl — the constrained Gauss-Newton solver of synthetics/occam_core.jl,
-# with the model bounds made arguments instead of module constants.
+# occam_udf.jl — the ESTIMATION solver: one model, lambda^2 DISCOVERED.
 #
-# WHY A COPY. occam_core.jl hard-codes LO, HI = -3.0, 1.0 in log10 conductivity,
-# i.e. 1000 ohm.m at the resistive end. That is fine for the Murray-Basin
-# synthetics it was written for, and wrong here: the East Kimberley resistivity
-# profiles supplied with the SNMR data run to ~2700 ohm.m at surface, so the
-# synthetics' bound would clip the model at the resistive end and the admissible
-# band would be a statement about the bound rather than about the data.
-# Everything else -- the KKT mean-constraint, the lambda ladder, the two-step
-# line search, the :minimise / :target modes -- is unchanged, deliberately, so a
-# profile computed here means the same thing as one computed there.
+# THE RULE, AND WHY THERE ARE TWO SOLVERS. Ruled 1 Dec 2026.
+#
+#   occam_udf.jl        ESTIMATION.  Returns ONE model and discovers lambda^2 on
+#                       the way: every Gauss-Newton step sweeps the ladder and
+#                       keeps the best candidate by chi2, and `trace[:l2]`
+#                       reports the winner.
+#   src/occam_core.jl   TESTING.     lambda^2 is SUPPLIED. The gate walks a fixed
+#                       ladder (10, 1, 0.1, 0.01) warm-started, because the
+#                       question there is "does SOME model at this forced
+#                       conductance fit", so the smoothing level is part of the
+#                       question rather than an outcome.
+#
+# WHY A DISCOVERED lambda^2 IS LOAD-BEARING. p_eff, the effective number of
+# parameters, is
+#
+#     tr( Jw (Jw'Jw + lambda^2 (R'R + beta2 I))^-1 Jw' )
+#
+# so it depends on lambda^2 explicitly, and aem_lib.jl's
+# `calibrate_noise_twoterm` iterates the noise convention factor until
+# chi2/(ndata - p_eff) is 1. p_eff is therefore the DENOMINATOR OF A CALIBRATION
+# TARGET, not a diagnostic: it sets the number every later misfit is measured
+# against. Solved with lambda^2 supplied, p_eff would follow from the caller's
+# choice of rung rather than from the data. And the gate's last rung is 0.01,
+# which `calibrate_noise_twoterm`'s own docstring calls the overfit end -- the
+# synthetics' 0.01 models pin 3-28 of 65 cells on the bounds where the smoothest
+# fitting models pin none, and "a noise level calibrated to a bound-pinned model
+# is calibrated to an overfit".
+#
+# WHAT JUSTIFIES KEEPING BOTH: test/test_two_solvers.jl, the agreement test at
+# FIXED lambda^2. Same operator, window, forced value, bounds and one lambda^2 --
+# both must agree. The mathematics is one thing; these files differ only in who
+# chooses lambda^2. If that test fails they have drifted and one is wrong, which
+# is why it is a test and not a comment. `lambda2` below exists to make that
+# test writable: Λ2 is a module constant, so without it the sweep cannot be
+# pinned and the two solvers cannot be compared on equal terms.
+#
+# ---------------------------------------------------------------------------
+# MEASURED 1 Dec 2026, AND LEFT UNCHANGED ON PURPOSE. Open for examination.
+#
+# On the synthetic 3P problem (window 7.5-23.5 m, ndata 42, bounds 1e-3 to
+# 2.0 S/m), `mode = :minimise` here against occam_core down its warm-started
+# ladder:
+#
+#     C (S)    occam_core    occam_udf    diff
+#     0.016      25.22142     26.59412    1.37
+#     0.21       25.35288     28.07655    2.72     <- the true conductance
+#     0.30       28.81058     32.29475    3.48     <- the paper's test-one edge
+#     0.36       43.23391     68.74921   25.5
+#     1.0     12854.43989  16107.83963    3253
+#
+# occam_core is lower at EVERY point. Under each solver's own relative rule
+# (chi2ref + 3.84) that flips a verdict at C = 0.30: core allows it (28.811
+# against a threshold of 29.061), this solver rejects it (32.295 against
+# 30.434). The paper's 0.30 S comes from the gate, i.e. from occam_core, so the
+# published number is the stronger one.
+#
+# IT IS NOT THE STEP BUDGET. With nsteps = 400 instead of the default 25 the
+# numbers above are identical to five decimals: 0% of the gap closes. The loop
+# exits on its own rule after 11 steps at C = 0.21 and 6 at C = 0.30, so the
+# extra budget is never used.
+#
+# IT IS THE STOPPING RULE AND THE LINE SEARCH. `!improved && break` fires the
+# first time no candidate beats chi2 by 1e-6 relative, and ALPHAS is only
+# (1.0, 0.4), so a step that overshoots has nowhere smaller to go: "no candidate
+# improved" can mean "the full step and 40% of it both overshoot" rather than
+# "converged". occam_core can shrink to 0.35, 0.122, 0.043, 0.015, 0.005 and its
+# trust region reduces damping instead of giving up. The trajectory at C = 0.30
+# is chi2/N 3.484 -> 1.068 -> 0.770 -> 0.769, break: it passes chi2/N = 1 in one
+# step and then stalls.
+#
+# WHY THIS IS LEFT ALONE. For ESTIMATION this behaviour is right, and that is
+# this file's job: Occam inversion stops at a target and prefers the smoothest
+# model that reaches it, and driving chi2 to the floor is overfitting --
+# `mode = :target` does exactly that, stopping at the smoothest model reaching
+# chi2 <= ndata. The stall above is in `:minimise`, which this file's own
+# docstring labels "profile likelihood" -- a TESTING job. Its one caller is
+# stages/run_aem_profile.jl, which asks for :minimise at both call sites.
+#
+# So the narrow claim, and the only one supported: a field REJECTION rests on
+# :minimise finding the minimum, and :minimise here stops short. By the gate's
+# own logic an allowed value is certain (a fitting model was found) while a
+# rejection is only as good as the search, so the field bands may be NARROWER
+# than the data warrant. Deepening ALPHAS would change published field numbers,
+# so it is not done here on a hunch: it needs a UD42 profile re-run to measure
+# how far the band moves. Nothing in this file is tuned in the meantime.
+#
+# THE EARLIER STATED REASON FOR THE FORK IS OBSOLETE, recorded because it
+# explains the file. It read: occam_core hard-codes LO, HI = -3.0, 1.0, which
+# would clip East Kimberley profiles reaching ~2700 ohm.m, so bounds were made
+# arguments here. occam_core now has setbounds! and with_bounds, so bounds no
+# longer separate them. It also claimed "everything else is unchanged,
+# deliberately", which has not been true for some time: occam_core has since
+# gained a Levenberg-Marquardt trust region, a line search, mode = :map,
+# ctype = :cond and the chistall rule.
 #
 # Model vector is log10 CONDUCTIVITY, as in synthetics/aem_occam.jl.
 module OccamUDF
@@ -60,7 +144,8 @@ end
 """
 function occam(aem, mstart, m0, R, ndata; fixidx = Int[], fixval = 0.0,
                mode = :minimise, ctype = :uniform, nsteps = NSTEPS,
-               bounds::Bounds = Bounds(), verbose = false, trace = nothing)
+               bounds::Bounds = Bounds(), verbose = false, trace = nothing,
+               lambda2 = nothing)
     LO, HI = bounds.lo, bounds.hi
     n = length(m0)
     meanmode = (ctype === :mean) && !isempty(fixidx)
@@ -79,7 +164,14 @@ function occam(aem, mstart, m0, R, ndata; fixidx = Int[], fixval = 0.0,
         χcur = chi2(aem, m; computeJ = true)
         JtW = aem.J' * aem.W; Wr = aem.W * aem.res
         cands = Tuple{Float64,Float64,Vector{Float64}}[]
-        for l² in Λ2
+        # `lambda2` PINS THE SWEEP TO ONE VALUE, and exists only so the two
+        # solvers can be compared on equal terms (test/test_two_solvers.jl):
+        # Λ2 is a module constant, so without this the sweep cannot be fixed
+        # and any comparison is this solver's search against the other's
+        # supplied rung, which is a different question. Default `nothing`
+        # sweeps the full ladder, so every existing caller is unchanged --
+        # byte for byte the same iteration it always did.
+        for l² in (lambda2 === nothing ? Λ2 : (float(lambda2),))
             H = JtW * JtW' .+ l² .* RtR
             g = JtW * Wr .+ l² .* (RtR * m) .+ l² * Β2 .* (m .- m0)
             H[diagind(H)] .+= l² * Β2
