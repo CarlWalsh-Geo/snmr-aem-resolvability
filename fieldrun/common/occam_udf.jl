@@ -28,13 +28,22 @@
 # fitting models pin none, and "a noise level calibrated to a bound-pinned model
 # is calibrated to an overfit".
 #
-# WHAT JUSTIFIES KEEPING BOTH: test/test_two_solvers.jl, the agreement test at
-# FIXED lambda^2. Same operator, window, forced value, bounds and one lambda^2 --
-# both must agree. The mathematics is one thing; these files differ only in who
-# chooses lambda^2. If that test fails they have drifted and one is wrong, which
-# is why it is a test and not a comment. `lambda2` below exists to make that
-# test writable: Λ2 is a module constant, so without it the sweep cannot be
-# pinned and the two solvers cannot be compared on equal terms.
+# WHAT JUSTIFIES KEEPING BOTH: test/test_two_solvers.jl. It asserts what is
+# true -- the full-ladder :minimise iteration here is bit-identical to
+# occam_core's (chi2 and model to the last bit at C = 0.21 and 0.30 S), and at a
+# FIXED lambda^2 both solvers take the Newton step of the same
+#     Phi = chi2 + lambda^2 (|R m|^2 + beta2 |m - m0|^2),
+# checked against that formula built by hand -- and records what is not: at a
+# fixed lambda^2 the two do NOT return the same chi2 and model, and the day this
+# header claimed they must produced three invalidated measurements before anyone
+# ran it. The reason is the acceptance rule. occam_core's :map accepts a step by
+# Phi and converges on Phi's minimum (|grad Phi| ~ 1e-3 there); :minimise here
+# accepts by chi2, so lambda^2 shapes the step direction and the iteration stops
+# on chi2's descent, at a point with LOWER chi2 and HIGHER Phi (|grad Phi| ~ 10).
+# Measured 1 Dec 2026, 3P, C = 0.21, lambda^2 = 10: chi2 30.00 here against
+# 30.77 there, Phi 79.02 against 78.45, max |dm| 0.27. Different objectives,
+# different minimisers, neither wrong. `lambda2` below exists to make the test
+# writable: Λ2 is a module constant, so without it the sweep cannot be pinned.
 #
 # ---------------------------------------------------------------------------
 # MEASURED 1 Dec 2026, AND LEFT UNCHANGED ON PURPOSE. Open for examination.
@@ -50,11 +59,18 @@
 #     0.36       43.23391     68.74921   25.5
 #     1.0     12854.43989  16107.83963    3253
 #
-# occam_core is lower at EVERY point. Under each solver's own relative rule
-# (chi2ref + 3.84) that flips a verdict at C = 0.30: core allows it (28.811
-# against a threshold of 29.061), this solver rejects it (32.295 against
-# 30.434). The paper's 0.30 S comes from the gate, i.e. from occam_core, so the
+# The ladder is lower at EVERY point. Under each column's own relative rule
+# (chi2ref + 3.84) that flips a verdict at C = 0.30: the ladder allows it
+# (28.811 against a threshold of 29.061), this sweep rejects it (32.295 against
+# 30.434). The paper's 0.30 S comes from the gate, i.e. from the ladder, so the
 # published number is the stronger one.
+#
+# THE COLUMNS ARE NOT "core versus udf". The left column is the GATE'S
+# procedure -- occam_core in mode = :map, warm-started down 10, 1, 0.1, 0.01 --
+# and the right is the :minimise sweep. occam_core's own :minimise gives the
+# right-hand column bit for bit (test_two_solvers.jl), so the gap is between two
+# PROCEDURES, not two files: a warm-started Phi-minimisation down a ladder beats
+# a chi2-accepting sweep with a two-deep line search.
 #
 # IT IS NOT THE STEP BUDGET. With nsteps = 400 instead of the default 25 the
 # numbers above are identical to five decimals: 0% of the gap closes. The loop
@@ -69,6 +85,13 @@
 # trust region reduces damping instead of giving up. The trajectory at C = 0.30
 # is chi2/N 3.484 -> 1.068 -> 0.770 -> 0.769, break: it passes chi2/N = 1 in one
 # step and then stalls.
+#
+# THE STALL IS MEASURED, not inferred. From this sweep's stopping point a
+# Newton step at the SAME rung with a finer alpha still lowers chi2: at
+# C = 0.21, alpha = 0.2 on the 0.19 rung gains 0.55 chi2; at C = 0.30,
+# alpha = 0.1 gains 0.61. On the 1e7 to 3.7 rungs no alpha down to 0.005
+# helps, so it is the small-lambda^2 end that overshoots, which is where
+# the fit is being decided.
 #
 # WHY THIS IS LEFT ALONE. For ESTIMATION this behaviour is right, and that is
 # this file's job: Occam inversion stops at a target and prefers the smoothest
