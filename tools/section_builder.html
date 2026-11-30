@@ -614,6 +614,22 @@
            '<select id="u-lith">'+opts+'</select>'+
            '<span class="hint">sets the symbol, and <button type="button" class="chip" id="u-fill">'+
            'fill phi, clay and sigma_clay from it</button></span></div>');
+    // GEOMETRY IN THE INSPECTOR, not only on the chart. Thickness could be set
+    // only by dragging a contact, which is fiddly for a 0.5 m change and was
+    // the one control reported as not working. These two are the same quantity
+    // by a reliable route: `top` moves this unit's own contact, `thickness`
+    // moves the contact BELOW it (or zmax, for the last unit), both clamped by
+    // MIN_THICK exactly as a drag is.
+    if(sel > 0){
+      h.push(slider("u-top","top — m", unitTopLo(sel), unitTopHi(sel), 0.5, u.top,
+                    "depth of this unit's upper contact. The first unit's top is "+
+                    "pinned at 0.", 1));
+    }
+    h.push(slider("u-thick","thickness — m", MIN_THICK, thickMax(sel), 0.5,
+                  unitBot(sel) - u.top,
+                  sel + 1 < S.units.length
+                    ? "moves the contact below; the units under it keep their thicknesses"
+                    : "the last unit runs to zmax, so this moves zmax", 1));
     h.push(slider("u-phi","phi — porosity v/v", 0.01, 0.6, 0.01, u.phi,
                   "fraction of bulk volume. Must be in (0,1).", 2));
     h.push(slider("u-S","S — saturation", 0.05, 1, 0.01, u.S,
@@ -772,6 +788,20 @@
   }
 
   // ── interaction ─────────────────────────────────────────────────────────
+  // The same bounds clampTop enforces, exposed so the inspector's sliders
+  // cannot be dragged past them either -- one definition, two controls.
+  function unitTopLo(i){ return i > 0 ? S.units[i-1].top + MIN_THICK : 0; }
+  function unitTopHi(i){
+    return (i+1 < S.units.length ? S.units[i+1].top : S.zmax) - MIN_THICK;
+  }
+  // Thickening the last unit extends zmax; thickening any other pushes the
+  // contact below it down, and everything under that keeps its thickness, so
+  // the only ceiling is zmax less what the units below need.
+  function thickMax(i){
+    if(i + 1 >= S.units.length) return Math.max(MIN_THICK, S.zmax - S.units[i].top);
+    var below = S.units.length - 1 - i;        // contacts that must still fit
+    return Math.max(MIN_THICK, S.zmax - S.units[i].top - below*MIN_THICK);
+  }
   function clampTop(i, z){
     var lo = S.units[i-1].top + MIN_THICK;
     var hi = (i+1 < S.units.length ? S.units[i+1].top : S.zmax) - MIN_THICK;
@@ -790,28 +820,75 @@
       var i = +n.dataset.contact;
       n.addEventListener("pointerdown", function(e){
         e.preventDefault();
-        // Capture, so the events retarget to this handle and the listeners can
-        // live on it rather than on window. The first version attached them to
-        // window and removed them on pointerup ONLY, so a cancelled drag (a
-        // tablet gesture taking over, the pointer leaving the window) left the
-        // move listener attached and the contact kept following the pointer.
-        try { n.setPointerCapture(e.pointerId); } catch (_) {}
-        var box = svg.getBoundingClientRect();
+        // THE DRAG USED TO ADVANCE ONE STEP AND DIE, and both reasons are here.
+        //
+        // 1. THE LISTENERS CANNOT LIVE ON THE HANDLE. move() calls
+        //    lightRender(), lightRender() calls drawColumn(), and drawColumn
+        //    ends with
+        //        document.getElementById("col").outerHTML = ...
+        //    which REPLACES the whole SVG and destroys this very node. A
+        //    detached node receives no further pointermove and holds no useful
+        //    pointer capture, so the contact moved once and then stopped,
+        //    and the handle had to be re-grabbed for every half-metre.
+        //    The keyboard path at the bottom of this function already worked
+        //    around the same rebuild by re-querying the handle and refocusing
+        //    it -- the tell that this was known and only half fixed.
+        //
+        //    They were moved onto the handle because window listeners removed
+        //    on pointerup ALONE leaked on a cancelled drag (a tablet gesture
+        //    taking over, the pointer leaving the window) and the contact kept
+        //    following the pointer. An AbortController fixes that properly:
+        //    one abort() tears down every listener whatever ends the drag, so
+        //    the listeners can go back on window where they survive the
+        //    rebuild.
+        //
+        // 2. THE COORDINATE MAPPING WAS AN APPROXIMATION.
+        //        y = (ev.clientY - box.top) * (COL_H / box.height)
+        //    assumes the rendered box has the viewBox's own aspect ratio. The
+        //    SVG declares viewBox="0 0 300 520" with no width or height, so CSS
+        //    sizes it and the default preserveAspectRatio="xMidYMid meet"
+        //    letterboxes whenever the box is a different shape -- then the
+        //    scale is wrong AND there is an unaccounted vertical offset, so the
+        //    contact sits away from the pointer and drifts as you drag.
+        //    getScreenCTM() is the element's real client-to-user transform;
+        //    inverting it is exact at any size or aspect, and it is re-read
+        //    each move because the node it belongs to keeps being replaced.
+        var ac = new AbortController(), opt = { signal: ac.signal };
+        function userY(ev){
+          var el = document.getElementById("col");
+          if(!el) return null;
+          var m = el.getScreenCTM && el.getScreenCTM();
+          if(m){
+            // DOMPoint first: createSVGPoint is deprecated, though Chrome and
+            // Firefox both still have it, so it stays as the fallback.
+            if(typeof DOMPoint === "function")
+              return new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m.inverse()).y;
+            var pt = el.createSVGPoint();
+            pt.x = ev.clientX; pt.y = ev.clientY;
+            return pt.matrixTransform(m.inverse()).y;
+          }
+          var b = el.getBoundingClientRect();   // only if getScreenCTM is absent
+          return (ev.clientY - b.top) * (COL_H / b.height);
+        }
         function move(ev){
-          var y = (ev.clientY - box.top) * (COL_H / box.height);
+          var y = userY(ev); if(y === null) return;
           S.units[i].top = Math.round(clampTop(i, zOf(y))*2)/2;
           lightRender();
         }
         function end(){
-          n.removeEventListener("pointermove", move);
-          n.removeEventListener("pointerup", end);
-          n.removeEventListener("pointercancel", end);
-          try { n.releasePointerCapture(e.pointerId); } catch (_) {}
+          ac.abort();
           render();
+          // render() rebuilds the column too, so the node that was focused is
+          // gone; put focus back on the contact by id, as the keyboard path does.
+          var hh = document.getElementById("col").querySelector('[data-contact="'+i+'"]');
+          if(hh) hh.focus();
         }
-        n.addEventListener("pointermove", move);
-        n.addEventListener("pointerup", end);
-        n.addEventListener("pointercancel", end);
+        window.addEventListener("pointermove", move, opt);
+        window.addEventListener("pointerup", end, opt);
+        window.addEventListener("pointercancel", end, opt);
+        // A drag interrupted by the window losing focus must end too, or the
+        // contact follows the pointer back in.
+        window.addEventListener("blur", end, opt);
       });
       n.addEventListener("keydown", function(e){
         var d = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
@@ -853,6 +930,31 @@
       });
     });
     on("u-carr","input", function(){ coupleClay("carr"); lightRender(); });
+    // GEOMETRY. render(), not lightRender(): both of these change what the
+    // other geometry slider may be set to, so the inspector has to be rebuilt
+    // with the new stops. lightRender() deliberately skips that, which would
+    // leave a handle able to travel past MIN_THICK on the next drag.
+    on("u-top","input", function(e){
+      u.top = Math.round(clampTop(sel, parseFloat(e.target.value))*2)/2;
+      render();
+    });
+    on("u-thick","input", function(e){
+      var want = Math.max(MIN_THICK, parseFloat(e.target.value));
+      if(sel + 1 < S.units.length){
+        // Shift the contact below by the difference, and carry every unit
+        // under it by the same amount so their thicknesses are preserved.
+        var d = (u.top + want) - S.units[sel+1].top;
+        var k, lastBot = S.units[S.units.length-1].top + d + MIN_THICK;
+        if(lastBot > S.zmax) d -= (lastBot - S.zmax);    // do not run past zmax
+        if(Math.abs(d) < 1e-9){ return; }
+        for(k = sel+1; k < S.units.length; k++)
+          S.units[k].top = Math.round((S.units[k].top + d)*2)/2;
+      }else{
+        S.zmax = Math.max(Math.round((u.top + want)*2)/2, u.top + MIN_THICK);
+        document.getElementById("g-zmax").value = S.zmax;
+      }
+      render();
+    });
     on("u-sclay","input", function(e){
       u.sclay = parseFloat(e.target.value);
       coupleClay("sclay");
