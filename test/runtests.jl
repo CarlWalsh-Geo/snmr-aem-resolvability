@@ -27,7 +27,25 @@ end
 const UDFSYSTEM_TEST = let f = joinpath(FIELDRUN_DIR, "test", "test_udf_system.jl")
     isfile(f) ? f : ""
 end
-if FIELDCONFIG_TEST != ""
+# THE FIELD INPUT SET IS NOT IN THIS REPOSITORY, so these two cannot run from a
+# clone alone. udf_system.jl parses the SkyTEM .des at load time and
+# cross-checks it there, which is the point of the test, and the .des is survey
+# data. [paths] in the shipped control file is ${FIELD_DATA}/..., so without
+# that variable load_config errors by design. Skip loudly -- the suite's rule
+# is that a test names what it needs and says when it is absent, never passes
+# vacuously.
+const HAVE_FIELD_DATA = let d = get(ENV, "FIELD_DATA", "")
+    d != "" && isdir(d) && isfile(joinpath(d, "sites.csv"))
+end
+if FIELDCONFIG_TEST != "" && !HAVE_FIELD_DATA
+    @info string("SKIPPED test_fieldconfig and test_udf_system: ",
+                 haskey(ENV, "FIELD_DATA") ?
+                   "FIELD_DATA=$(ENV["FIELD_DATA"]) has no sites.csv" :
+                   "FIELD_DATA is not set",
+                 ". The field input set is not held in this repository; see ",
+                 "fieldrun/example/README.md.")
+end
+if FIELDCONFIG_TEST != "" && HAVE_FIELD_DATA
     include(joinpath(FIELDRUN_DIR, "common", "fieldconfig.jl"))
     using .FieldConfig
     # udf_system.jl parses the .des at load time and now cross-checks it there,
@@ -79,9 +97,11 @@ end
     # The field workflow's control-file reader. Its README claimed its failure
     # paths were "each negative-tested" while nothing was committed; this is
     # that claim made true. No stage outputs or field data needed.
-    FIELDCONFIG_TEST == "" ||
+    # Both need the field input set, which this repository does not hold; the
+    # loud skip is printed above, where HAVE_FIELD_DATA is decided.
+    (FIELDCONFIG_TEST == "" || !HAVE_FIELD_DATA) ||
         @testset "fieldrun control file" begin include(FIELDCONFIG_TEST) end
-    UDFSYSTEM_TEST == "" ||
+    (UDFSYSTEM_TEST == "" || !HAVE_FIELD_DATA) ||
         @testset "fieldrun SkyTEM system" begin include(UDFSYSTEM_TEST) end
 
     # The T=1 slot in iteration order, which the replicate mixing gate is
@@ -110,7 +130,9 @@ end
             ("Stage 0 roundtrip", "test_stage0_roundtrip.jl", String[]),
             ("gate solver",       "test_gate_solver.jl",      ["data/truth_murray3.jld2"]),
             ("conductance constraint", "test_cond_constraint.jl", ["data/truth_murray3.jld2"]),
-            ("Stage 3 integral",  "test_stage3_integral.jl",  String[]))
+            ("Stage 3 integral",  "test_stage3_integral.jl",  String[]),
+            ("aem retain_draws",  "test_retain_draws.jl",
+             ["fieldrun/common/fieldconfig.jl"]))
         f = joinpath(@__DIR__, script)
         missing_inputs = [n for n in needs if !isfile(joinpath(ROOT, n))]
         if !isfile(f)

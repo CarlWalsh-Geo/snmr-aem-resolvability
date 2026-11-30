@@ -46,7 +46,25 @@ const SITE     = get(ARG, "site", "")
 const NSAMPLES = NSAMPLES_AEM   # [mcmc] nsamples_aem, or --nsamples
 const NCHAINS  = NCHAINS_CFG    # from [mcmc], or --nchains
 const TMAX     = 2.5
-const NDRAWS   = 200           # intact profiles retained for Stage 2 and Stage 5
+# How many intact post-burn-in profiles go into `sigma_draws`. [aem]
+# retain_draws, 0 (the default) keeping every one.
+#
+# This was a hardcoded 200, which discarded 90% of UD42's 2,002 assembled draws
+# and 97% of UD21's 6,002. There was no reason for it. The percentile bands
+# sigma10/50/90 are computed on the FULL pool above the thinning, so they were
+# never affected; the cap bound only (a) the individual profiles a report page
+# draws and (b) the sample behind the noise-level chi2/N quantiles, which are
+# taken over the retained set alone. The three per-draw kernel consumers
+# (common/udf_smr.jl, stages/run_smr_transd.jl, stages/detect_aquifer.jl) all
+# index `mod1(ens, nk)`, one draw per ensemble, so only [kernel] n_draws of
+# them are ever used as a kernel -- 8 of the 200, at our settings. Storage is
+# not a reason either: 70 AEM cells x 8 bytes is 560 B a draw, so all 2,002
+# come to 1.07 MiB against the capped 107 KiB, in a 121 KB file.
+#
+# Raising this does NOT make a posterior reproducible. The chain is unseeded
+# (see the long note in run below), so which draws are kept reproduces and what
+# they contain does not.
+const NDRAWS   = Int(get(FCFG["aem"], "retain_draws", 0))
 const SEED     = 20261028
 # log10 resistivity prior bounds, [aem] rho_bounds_log10. The default is the UDF
 # value (see the header: 0.1 to 1,000 ohm.m for a conductive floodplain); other
@@ -179,7 +197,10 @@ function main()
     # retained does not depend on how many proposals the chain happened to
     # make. This line used to be the ONLY seeding in the stage.
     Random.seed!(SEED + 1_000_000)
-    ix = n >= NDRAWS ? randperm(n)[1:NDRAWS] : collect(1:n)
+    ix = (NDRAWS > 0 && n > NDRAWS) ? randperm(n)[1:NDRAWS] : collect(1:n)
+    NDRAWS > 0 && n > NDRAWS &&
+        @printf("  thinning: keeping %d of %d assembled draws ([aem] retain_draws)\n",
+                NDRAWS, n)
 
     # split-half drift on the unit-mean conductivity: the project's standing
     # convergence check, reported rather than gated
@@ -207,6 +228,9 @@ function main()
         field_id = SITE, zall = grid.zall, zbnd = grid.zbnd,
         sigma10 = σ10, sigma50 = σ50, sigma90 = σ90,
         sigma_draws = σ[:, ix], draw_ix = ix, ndraws_total = n,
+        # 0 = every assembled draw kept. Recorded so an artefact says whether
+        # it was thinned, which the hardcoded cap never did.
+        retain_draws = NDRAWS,
         splithalf_first = d1, splithalf_second = d2,
         nsamples = NSAMPLES, nchains = NCHAINS, Tmax = TMAX,
         noise_scale = A["noise_scale"], ndata = ndata,
