@@ -1,3 +1,8 @@
+# MOVED HERE 30 Nov 2026 from src/transform.jl, which nothing referenced,
+# and fieldrun/common/transform.jl, which was byte-identical to it. One
+# copy, in core/, because the petrophysical transform is the same physics
+# whether the data are synthetic or from a survey.
+#
 # transform.jl — the petrophysical transform, sampled.
 #
 # SMR gives θ_SMR. AEM gives σ_bulk. Neither gives σ_w, the pore-water

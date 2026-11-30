@@ -31,10 +31,21 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 
         # every shipped config must load; template.toml claims to show every
         # option, so it is the one most likely to drift from the allow-list
-        for f in readdir(joinpath(ROOT, "config"); join = true)
-            endswith(f, ".toml") || continue
-            @test (S.load_config(f); true)
+        #
+        # RECURSIVE, because readdir is not. config/overnight/ holds five
+        # clay*.toml that the flat loop walked straight past: they were shipped
+        # 1 Dec 2026 and validated by nothing, which is how a config that no
+        # longer loads sits unnoticed until someone runs it. walkdir costs
+        # nothing and the count says how many were found.
+        nconf = 0
+        for (root, _, files) in walkdir(joinpath(ROOT, "config"))
+            for name in files
+                endswith(name, ".toml") || continue
+                nconf += 1
+                @test (S.load_config(joinpath(root, name)); true)
+            end
         end
+        @test nconf >= 10          # 5 at the top level, 5 under overnight/
 
         write_tmp(body) = (p = tempname() * ".toml"; write(p, body); p)
         base = read(joinpath(ROOT, "config", "minimal.toml"), String)
