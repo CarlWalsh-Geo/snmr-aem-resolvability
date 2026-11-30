@@ -26,9 +26,9 @@
 # A diff against make_report.jl's blocks shows exactly that.
 #
 # WHAT EACH PANEL IS, at a field site.
-#   AEM       aem_td_<site>.jld2 sigma_all: every post-burn-in draw of the T = 1
-#             chain (sigma_draws, a random 200 of them, for runs before 27 Nov
-#             2026), on the AEM grid. Quantiles p05/p50/p95. zbnd is
+#   AEM       aem_td_<site>.jld2 sigma_draws: every post-burn-in draw of the
+#             T = 1 chain at [aem] retain_draws = 0 (the default; runs before
+#             1 Dec 2026 kept a random 200), on the AEM grid. Quantiles p05/p50/p95. zbnd is
 #             the layer tops, so the cells are [zbnd[i], zbnd[i+1]].
 #   SNMR      smr_transd_<site>.jld2 theta: every kept draw pooled over kernel
 #             draws and replicate ladders, on the kernel nodes zbnd -- the
@@ -186,9 +186,8 @@ function site_payload(fid)
 
     # ---- AEM ensemble
     A = load(ofile("aem_td", fid))
-    # every post-burn-in draw when the run saved them (sigma_all, from 27 Nov
-    # 2026); older runs kept only the NDRAWS subset
-    σ = Float64.(haskey(A, "sigma_all") ? A["sigma_all"] : A["sigma_draws"]); zall = Float64.(A["zall"]); zb = Float64.(A["zbnd"])
+    # every post-burn-in draw unless the run was thinned ([aem] retain_draws)
+    σ = Float64.(A["sigma_draws"]); zall = Float64.(A["zall"]); zb = Float64.(A["zbnd"])
     top = zb; bot = vcat(zb[2:end], 2zall[end] - zb[end])
     ah = [binrow(log10.(view(σ, i, :)), AEM_LO, AEM_HI, AEM_NB) for i in axes(σ, 1)]
 

@@ -83,7 +83,7 @@ const USE_ML   = Bool(get(FCFG["aem"], "use_ml", false))
 
 # --reassemble: skip the MCMC and rebuild aem_td_<site>.jld2 from the chain files
 # already in aem_td_<site>/. For re-saving a finished run in a newer output
-# format (e.g. sigma_all, added 27 Nov 2026) without paying for the sampler.
+# format (e.g. every draw kept, [aem] retain_draws = 0) without paying for the sampler.
 const REASSEMBLE = haskey(ARG, "reassemble")
 
 isempty(SITE) && error("--site is required")
@@ -248,9 +248,6 @@ function main()
     jldsave(joinpath(OUT, "aem_td_$(SITE).jld2");
         field_id = SITE, zall = grid.zall, zbnd = grid.zbnd,
         sigma05 = σ05, sigma10 = σ10, sigma50 = σ50, sigma90 = σ90, sigma95 = σ95,
-        # every post-burn-in T = 1 draw (the viewer's density and quantiles);
-        # sigma_draws is the random NDRAWS subset Stage 2 and Stage 5 use
-        sigma_all = σ,
         sigma_draws = σ[:, ix], draw_ix = ix, ndraws_total = n,
         # 0 = every assembled draw kept. Recorded so an artefact says whether
         # it was thinned, which the hardcoded cap never did.
@@ -262,7 +259,7 @@ function main()
         fbounds = FBOUNDS, seed = SEED, secs = REASSEMBLE ? prevsecs : time() - t0,
         use_ml = USE_ML, ml_variance_factor = mlf,
         ml_variance_factor_p50 = median(mlf), ml_sigma_factor_p50 = sqrt(median(mlf)))
-    println("  wrote aem_td_$(SITE).jld2 ($n draws in sigma_all, $(length(ix)) in sigma_draws)")
+    println("  wrote aem_td_$(SITE).jld2 ($(length(ix)) of $n draws in sigma_draws)")
 end
 
 main()

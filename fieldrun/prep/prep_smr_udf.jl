@@ -38,7 +38,8 @@
 #   snmr_metadata.csv          the 14 columns udf_smr.jl reads + provenance
 #   snmr/<Field_ID>_<file>.mat copied byte for byte
 #
-# sites.csv (the SMR <-> AEM pairing) comes from prep_aem_skytem.jl.
+# The AEM side (the SMR <-> AEM pairing and the per-site soundings) is
+# utils/field_prep/, from the navigation index udf_nav.py writes.
 
 using Printf, DelimitedFiles
 
