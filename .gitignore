@@ -20,3 +20,11 @@ fieldrun/logs/
 
 # run_all.sh writes one log per stage here
 logs/
+
+# field data never enters the repository (standing rule). The field_prep
+# scripts read these from outside it; these patterns stop a stray copy.
+field_archive/
+*.parquet
+sites_udf.csv
+*_params.txt
+aem_soundings/
