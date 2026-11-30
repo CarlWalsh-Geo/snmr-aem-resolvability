@@ -230,8 +230,21 @@
   // measurements, and to set sigma_clay directly wherever you have something
   // better. The loader agrees: an explicit sigma_clay wins, and giving both it
   // and clay_mineral is an error there, so the TOML emits the value.
-  var MINERAL_PRESET = {kaolinite:0.15, illite:0.50, mixed:0.80, smectite:2.00};
-  var MINERAL_ORDER = ["kaolinite","illite","mixed","smectite"];
+  // SILT IS A GRAIN SIZE, NOT A CLAY MINERAL, and it is here on purpose. The
+  // results page bands sigma_clay as sand <0.01 | silt 0.01-0.1 | kaolinite
+  // 0.1-0.3 | illite 0.3-1 | smectite 1-2, and this page's chips began at
+  // kaolinite 0.15 -- so the whole silt band was reachable on the slider and
+  // had no preset, which made low-surface-conduction material look like an
+  // off-scale kaolinite rather than a thing in its own right. 0.05 is the
+  // middle of that band.
+  //
+  // Lithology.jl's MINERALOGY has only kaolinite, illite and smectite, with
+  // CEC ranges; silt has no entry there and does not need one, because the
+  // TOML emits a numeric sigma_clay rather than a clay_mineral name (see the
+  // note below, and drawToml). "mixed" has been in the same position for the
+  // same reason.
+  var MINERAL_PRESET = {silt:0.05, kaolinite:0.15, illite:0.50, mixed:0.80, smectite:2.00};
+  var MINERAL_ORDER = ["silt","kaolinite","illite","mixed","smectite"];
   function mineralLabel(v){
     var lo = null, hi = null;
     for(var i=0;i<MINERAL_ORDER.length;i++){
@@ -377,7 +390,7 @@
     }
     // and move the stops, so a handle cannot be dragged there in the first place
     eCF.max = Math.min(CLAY_FRAC_MAX, prodMax/Math.max(sclayOf(u), 1e-12));
-    eCS.max = Math.min(2.5, u.clay > 0 ? prodMax/u.clay : 2.5);
+    eCS.max = Math.max(0.01, Math.min(2.5, u.clay > 0 ? prodMax/u.clay : 2.5));
     eK.max  = Math.round(100*CARRIES_MAX);
     document.getElementById("u-sclay-v").textContent = fmt(u.sclay, 2);
     document.getElementById("u-clay-v").textContent  = fmt(u.clay, 2);
@@ -644,7 +657,9 @@
                '" data-sclay="'+MINERAL_PRESET[mk]+'">'+mk+'</button>';
     }
     chips += '</span>';
-    h.push(slider("u-sclay","sigma_clay — clay surface S/m", 0.02, 2.5, 0.01, sclayOf(u),
+    // Floor 0.01, not 0.02: the results page's slider starts at 10^-2, and at
+    // 0.02 the lower half of the silt band could not be reached at all.
+    h.push(slider("u-sclay","sigma_clay — clay surface S/m", 0.01, 2.5, 0.01, sclayOf(u),
                   mineralLabel(sclayOf(u))+" &middot; "+clayName(sclayOf(u))+
                   ". Free, not a mineral choice: the mineral "+
                   "values are indicative, not measurements.", 2, chips));
