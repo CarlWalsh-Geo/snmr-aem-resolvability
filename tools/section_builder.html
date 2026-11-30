@@ -150,7 +150,7 @@
         <input type="number" id="g-m" min="1" max="3" step="0.05"></div>
       <div class="gfield"><label for="g-p">p_clay</label>
         <input type="number" id="g-p" min="0" max="4" step="0.1"></div>
-      <button id="btn-reset" type="button">Reset to Calivil/Renmark</button>
+      <button id="btn-reset" type="button">Reset to a generic section</button>
     </div>
   </header>
 
@@ -257,21 +257,25 @@
       // Defaulting to the shipped name meant opening this, nudging a slider and
       // building would overwrite the 2P truth.
       name:"my_section", zmax:200, m_archie:1.7, p_clay:1.5,
+      // GENERIC, and deliberately not a named basin. This used to open on the
+      // Murray Basin section -- Shepparton, Calivil, a clay aquitard, Renmark,
+      // weathered Palaeozoic -- which made a particular stratigraphy look like
+      // the starting point for any scenario, and left real formation names on
+      // a column whose numbers the user was about to change. The lithology
+      // names are the generic ones LITH already uses, and the role (cover,
+      // aquifer, aquitard, basement) is what the label says.
       units:[
-        {top:0,  name:"Shepparton Fm, unsaturated", lith:"sandy clay",        sclay:0.80, phi:0.33, S:1.0, clay:0.40, sw:0.05},
-        {top:4,  name:"Shepparton Fm, clay cap",    lith:"clay",              sclay:0.80, phi:0.35, S:1.0, clay:0.45, sw:0.05},
-        {top:18, name:"Calivil Fm — AQUIFER 1",     lith:"sand",              sclay:0.15, phi:0.30, S:1.0, clay:0.08, sw:0.08},
-        {top:34, name:"clay aquitard — CONFINING",  lith:"clay",              sclay:0.80, phi:0.42, S:1.0, clay:0.65, sw:0.30},
-        {top:46, name:"Renmark Gp — AQUIFER 2",     lith:"sand",              sclay:0.15, phi:0.28, S:1.0, clay:0.10, sw:0.60},
-        {top:62, name:"weathered Palaeozoic",       lith:"weathered bedrock", sclay:0.15, phi:0.12, S:1.0, clay:0.30, sw:1.00},
-        {top:78, name:"saprock",                    lith:"saprock",           sclay:0.15, phi:0.06, S:1.0, clay:0.12, sw:1.20},
-        {top:85, name:"unweathered Palaeozoic",     lith:"fresh bedrock",     sclay:0.15, phi:0.02, S:1.0, clay:0.03, sw:1.50}
+        {top:0,  name:"cover",            lith:"sandy clay",        sclay:0.50, phi:0.33, S:1.0, clay:0.40, sw:0.05},
+        {top:10, name:"AQUIFER",          lith:"sand",              sclay:0.15, phi:0.30, S:1.0, clay:0.08, sw:0.08},
+        {top:30, name:"aquitard",         lith:"clay",              sclay:0.50, phi:0.42, S:1.0, clay:0.60, sw:0.30},
+        {top:45, name:"weathered basement", lith:"weathered bedrock", sclay:0.15, phi:0.12, S:1.0, clay:0.30, sw:1.00},
+        {top:70, name:"basement",         lith:"fresh bedrock",     sclay:0.15, phi:0.02, S:1.0, clay:0.03, sw:1.50}
       ]
     };
   }
 
   var S = load() || defaultSection();
-  var sel = 2;                                   // open on the target aquifer
+  var sel = 1;                                   // open on the target aquifer
 
   function save(){ try{ localStorage.setItem("section-builder-2", JSON.stringify(S)); }catch(e){} }
   function load(){
@@ -303,6 +307,86 @@
 
   // ── the two forward models, from SNMRAEMSynthetics.jl ────────────────────
   // Simandoux uses TOTAL water phi*S; the SMR form removes the clay-bound part.
+  // ── the clay triple, matching tools/make_report.jl's results page ───────
+  //
+  // There: clay sigma, clay fraction, clay carries, kept consistent, with
+  // impossible combinations BLOCKED rather than clamped after the fact -- the
+  // slider being moved is limited to what the other two allow, and every
+  // slider's `max` is reset so a handle cannot be dragged into an impossible
+  // state at all.
+  //
+  // THE ONE DIFFERENCE, and it is forced by the algebra. On the results page
+  // sigma_bulk is FIXED (the gate's window conductance), so the constraint is
+  //   fraction x sigma_clay <= 0.95 sigma_bulk
+  // and clay carrying more than the formation has is the impossible state.
+  // Here sigma_bulk is a SUM (Simandoux: water term + clay term), so the clay
+  // term can never exceed it -- it is a component, not a share of a fixed
+  // total. The same rule becomes a constraint on the SHARE:
+  //   share = clay / (water + clay) <= CARRIES_MAX
+  //   <=>  clay <= CARRIES_MAX/(1 - CARRIES_MAX) x water
+  // which at 0.95 is clay <= 19 x water. Expressed this way the two pages
+  // refuse the same states and the number under "clay share of sigma_bulk"
+  // means the same thing on both.
+  //
+  // CARRIES_MAX is 0.95, not 1: a formation whose conductivity is all clay
+  // leaves nothing for the pore water, so sigma_w becomes unidentifiable and
+  // the Archie inversion the analysis rests on has no solution.
+  var CARRIES_MAX = 0.95, CLAY_FRAC_MAX = 0.95;
+  function waterTerm(u, m){ return u.sw * Math.pow(u.phi * u.S, m); }
+  function clayTerm(u){ return sclayOf(u) * u.clay; }
+  function clayShare(u){
+    var w = waterTerm(u, S.m_archie), c = clayTerm(u), t = w + c;
+    return t > 0 ? c/t : 0;
+  }
+  // The band names the results page uses on its clay-sigma tooltip, so the
+  // same value reads the same way in both places.
+  function clayName(sc){
+    return sc < 0.01 ? "(sand)"      : sc < 0.1 ? "(silt)"
+         : sc < 0.3  ? "(kaolinite)" : sc < 1.0 ? "(illite)" : "(smectite)";
+  }
+
+  // Keep the three consistent, and block what cannot be reached. `from` is
+  // which control the user moved: "carr" recomputes the fraction (sigma_clay
+  // is the material property a reader is more likely to be asserting), the
+  // other two recompute what clay carries.
+  function coupleClay(from){
+    var u = S.units[sel]; if(!u) return;
+    var eCS = document.getElementById("u-sclay"),
+        eCF = document.getElementById("u-clay"),
+        eK  = document.getElementById("u-carr");
+    if(!eCS || !eCF || !eK) return;
+    var w = waterTerm(u, S.m_archie);
+    var prodMax = w * CARRIES_MAX/(1 - CARRIES_MAX);   // see the note above
+    var sc = sclayOf(u), cf = u.clay;
+    if(from === "carr"){
+      var share = Math.min(+eK.value/100, CARRIES_MAX);
+      // share = c/(w+c)  =>  c = w share/(1-share)
+      var c = share >= 1 ? prodMax : w*share/(1 - share);
+      cf = sc > 0 ? c/sc : 0;
+      if(cf > CLAY_FRAC_MAX){      // not reachable at this sigma_clay
+        cf = CLAY_FRAC_MAX;
+        eK.value = Math.round(100*CARRIES_MAX*0 + 100*(sc*cf)/Math.max(w + sc*cf, 1e-12));
+      }
+      u.clay = cf; eCF.value = cf;
+    }else{
+      if(from === "sclay" && cf > 0 && sc*cf > prodMax) sc = prodMax/cf;
+      if(from === "clay"  && sc > 0 && sc*cf > prodMax) cf = prodMax/sc;
+      u.sclay = sc; u.clay = cf;
+      eCS.value = sc; eCF.value = cf;
+      eK.value = Math.round(100*clayShare(u));
+    }
+    // and move the stops, so a handle cannot be dragged there in the first place
+    eCF.max = Math.min(CLAY_FRAC_MAX, prodMax/Math.max(sclayOf(u), 1e-12));
+    eCS.max = Math.min(2.5, u.clay > 0 ? prodMax/u.clay : 2.5);
+    eK.max  = Math.round(100*CARRIES_MAX);
+    document.getElementById("u-sclay-v").textContent = fmt(u.sclay, 2);
+    document.getElementById("u-clay-v").textContent  = fmt(u.clay, 2);
+    document.getElementById("u-carr-v").textContent  = fmt(+eK.value, 0);
+    document.getElementById("u-sclay-h").textContent = mineralLabel(u.sclay) + " \u00b7 " +
+      clayName(u.sclay) + ". Free, not a mineral choice: the mineral values are "+
+      "indicative, not measurements.";
+  }
+
   function thetaSMR(u, p){ return u.phi * u.S * Math.pow(1 - u.clay, p); }
   function sigmaBulk(u, m){ return u.sw * Math.pow(u.phi * u.S, m) + sclayOf(u) * u.clay; }
   function sclayOf(u){ return isFinite(u.sclay) && u.sclay > 0 ? u.sclay : 0.5; }
@@ -534,7 +618,7 @@
                   "fraction of bulk volume. Must be in (0,1).", 2));
     h.push(slider("u-S","S — saturation", 0.05, 1, 0.01, u.S,
                   "fraction of that porosity holding water", 2));
-    h.push(slider("u-clay","clay — matrix fraction", 0, 1, 0.01, u.clay,
+    h.push(slider("u-clay","clay — matrix fraction", 0, CLAY_FRAC_MAX, 0.01, u.clay,
                   "removes free water and adds surface conduction", 2));
     var chips = '<span class="chips">';
     for(var j=0;j<MINERAL_ORDER.length;j++){
@@ -545,8 +629,19 @@
     }
     chips += '</span>';
     h.push(slider("u-sclay","sigma_clay — clay surface S/m", 0.02, 2.5, 0.01, sclayOf(u),
-                  mineralLabel(sclayOf(u))+". Free, not a mineral choice: the mineral "+
+                  mineralLabel(sclayOf(u))+" &middot; "+clayName(sclayOf(u))+
+                  ". Free, not a mineral choice: the mineral "+
                   "values are indicative, not measurements.", 2, chips));
+    // THE THIRD CONTROL, matching tools/make_report.jl's results page. There
+    // the reader has clay sigma, clay fraction and "clay carries" and the
+    // three stay consistent; here only the first two existed and the share was
+    // a read-only number at the bottom. Same three controls, same coupling,
+    // same blocking of impossible combinations -- see couple() for the one
+    // difference the algebra forces.
+    h.push(slider("u-carr","clay carries — share of sigma_bulk %", 0,
+                  Math.round(100*CARRIES_MAX), 1, Math.round(100*clayShare(u)),
+                  "fraction x sigma_clay as a share of sigma_bulk. Moving this "+
+                  "moves the fraction, since sigma_clay is the material property.", 0));
     h.push(slider("u-sw","sigma_w — pore water S/m", 0.005, 3, 0.005, u.sw,
                   "≈ "+Math.round(u.sw*MGL_PER_SM).toLocaleString()+" mg/L TDS", 3));
     document.getElementById("inspector").innerHTML = h.join("");
@@ -664,7 +759,13 @@
 
   function render(){
     drawColumn(); bindColumn(); drawKey(); drawCurves();
-    drawInspector(); bindInspector(); drawChecks(); drawToml(); save();
+    drawInspector(); bindInspector();
+    // Set the stops for the unit now shown. drawInspector writes each slider's
+    // static range; only the coupler knows what THIS unit's water term allows,
+    // so without this the handles start free and only tighten after the first
+    // move -- a reader could open on an impossible state and never see it.
+    coupleClay("water");
+    drawChecks(); drawToml(); save();
   }
   function lightRender(){     // after a slider move: no inspector rebuild
     drawColumn(); bindColumn(); drawCurves(); drawDerived(); drawChecks(); drawToml(); save();
@@ -732,22 +833,29 @@
     on("u-fill","click", function(){
       var k = lithOf(u), pre = LITH[k];
       u.phi = pre.phi; u.clay = pre.clay; u.sclay = pre.sclay;
-      render();
+      render();                     // rebuilds the inspector, then reconcile
+      coupleClay("water");
     });
+    // phi, S and sigma_w all change the WATER term, so each of them moves the
+    // ceiling on what clay may carry: the coupler is re-run after every one,
+    // not just after the two clay controls. Without that, raising sigma_w and
+    // then dragging the fraction could walk past a stop computed for the old
+    // water term -- which is exactly the hole the first version of this on the
+    // results page had.
     [["u-phi","phi",2],["u-S","S",2],["u-clay","clay",2],["u-sw","sw",3]].forEach(function(t){
       on(t[0],"input", function(e){
         u[t[1]] = parseFloat(e.target.value);
         document.getElementById(t[0]+"-v").textContent = fmt(u[t[1]], t[2]);
         if(t[1] === "sw") document.getElementById("u-sw-h").textContent =
           "≈ "+Math.round(u.sw*MGL_PER_SM).toLocaleString()+" mg/L TDS";
+        coupleClay(t[1] === "clay" ? "clay" : "water");
         lightRender();
       });
     });
+    on("u-carr","input", function(){ coupleClay("carr"); lightRender(); });
     on("u-sclay","input", function(e){
       u.sclay = parseFloat(e.target.value);
-      document.getElementById("u-sclay-v").textContent = fmt(u.sclay,2);
-      document.getElementById("u-sclay-h").textContent = mineralLabel(u.sclay) +
-        ". Free, not a mineral choice: the mineral values are indicative, not measurements.";
+      coupleClay("sclay");
       document.querySelectorAll("button.chip.mineral").forEach(function(b){
         b.classList.toggle("on", Math.abs(u.sclay - parseFloat(b.dataset.sclay)) < 0.005);
       });
@@ -755,12 +863,12 @@
     });
     document.querySelectorAll("button.chip.mineral").forEach(function(b){
       b.addEventListener("click", function(){
+        // A chip sets sigma_clay directly and so can land past the stop the
+        // sliders enforce; it goes through the coupler for the same reason.
         u.sclay = parseFloat(b.dataset.sclay);
         var r = document.getElementById("u-sclay");
         if(r) r.value = u.sclay;
-        document.getElementById("u-sclay-v").textContent = fmt(u.sclay,2);
-        document.getElementById("u-sclay-h").textContent = mineralLabel(u.sclay) +
-          ". Free, not a mineral choice: the mineral values are indicative, not measurements.";
+        coupleClay("sclay");
         document.querySelectorAll("button.chip.mineral").forEach(function(b2){
           b2.classList.toggle("on", Math.abs(u.sclay - parseFloat(b2.dataset.sclay)) < 0.005);
         });
@@ -810,7 +918,7 @@
     sel = Math.min(sel, S.units.length-1); render();
   });
   g("btn-reset").addEventListener("click", function(){
-    S = defaultSection(); sel = 2;
+    S = defaultSection(); sel = 1;
     g("g-name").value = S.name; g("g-zmax").value = S.zmax;
     g("g-m").value = S.m_archie; g("g-p").value = S.p_clay;
     render();
