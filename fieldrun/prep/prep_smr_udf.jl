@@ -32,7 +32,12 @@
 #                folders "..._Ref0") that is already the _noemi file. This is
 #                what Neil's UDF runs used (udf_example: SMR_UD21_noemi,
 #                SMR_UD24_harmonic_removed_noemi).
-# A site whose asked-for file is not on the drive is SKIPPED and listed.
+# A site whose asked-for file is not on the drive is SKIPPED and listed, with
+# two exceptions, both printed:
+#   * "<name>.mat_noemi" is read as "<name>_noemi.mat" (SMR_UD42's only product
+#     carries the suffix after the extension) and copied under the right name;
+#   * under --emi sheet, a site whose named file is missing takes its twin
+#     (SMR_UD42: the sheet names the cancelled file, only the uncancelled exists).
 #
 # Writes, under --out (the layout prep_smr.jl writes, so the stages read both):
 #   snmr_metadata.csv          the 14 columns udf_smr.jl reads + provenance
@@ -58,6 +63,15 @@ end
 # isdir() on each entry, not the directory entry's type: the NTFS drive's macOS
 # driver reports some folders with no type (see prep_smr.jl, allfiles).
 subdirs(d) = sort([f for f in readdir(d) if !startswith(f, ".") && isdir(joinpath(d, f))])
+
+# `name` in `dir`, or its misnamed form: SMR_UD42's uncancelled product is
+# "SMR_UD42_processed.mat_noemi", the suffix after the extension
+function onfile(dir, name)
+    p = joinpath(dir, name)
+    isfile(p) && return p
+    alt = joinpath(dir, replace(name, r"_noemi\.mat$"i => ".mat_noemi"))
+    alt != p && isfile(alt) ? alt : p
+end
 
 # the sheet's text as written ("100.0" -> "100"), never re-printed from a Float64
 numstr(x) = (s = strip(x); v = tryparse(Float64, s);
@@ -91,7 +105,16 @@ function main(args)
         target = emi == "sheet" ? sheetf : emi == "cancelled" ? base : replace(base, r"\.mat$"i => "_noemi.mat")
         cand = filter(d -> occursin(Regex("^" * replace(fid, r"([^A-Za-z0-9])" => s"\\\1") * "(\$|_|ALT)"), d), folders)
         isempty(cand) && (println("  $fid: SKIPPED, no site folder"); push!(skipped, fid); continue)
-        hit = filter(d -> isfile(joinpath(src, d, "Processed", target)), cand)
+        # --emi sheet: the operator's file is missing but its twin is there
+        # (SMR_UD42 has only the uncancelled product): take the twin, loudly
+        if emi == "sheet" && !any(d -> isfile(onfile(joinpath(src, d, "Processed"), target)), cand)
+            twin = occursin(r"_noemi\.mat$"i, target) ? base : replace(base, r"\.mat$"i => "_noemi.mat")
+            if any(d -> isfile(onfile(joinpath(src, d, "Processed"), twin)), cand)
+                println("  $fid: note -- the sheet's $target is not on the drive; using its twin $twin")
+                target = twin
+            end
+        end
+        hit = filter(d -> isfile(onfile(joinpath(src, d, "Processed"), target)), cand)
         if length(hit) != 1
             have = [joinpath(d, "Processed", f) for d in cand if isdir(joinpath(src, d, "Processed"))
                     for f in readdir(joinpath(src, d, "Processed")) if endswith(lowercase(f), ".mat")]
@@ -100,7 +123,8 @@ function main(args)
             push!(skipped, fid); continue
         end
         folder = only(hit)
-        mf = joinpath(src, folder, "Processed", target)
+        mf = onfile(joinpath(src, folder, "Processed"), target)
+        basename(mf) == target || println("  $fid: note -- $target is misnamed on the drive as $(basename(mf)); copied under the right name")
         dst = joinpath(out, "snmr", fid * "_" * replace(replace(target, "&" => "and"), r"\s+" => "_"))
         # earlier copies first: udf_matfile picks among everything prefixed
         # with the site, and SMR_UD1 must not catch SMR_UD10..19
@@ -118,7 +142,7 @@ function main(args)
                      numstr(col(i, "bo_dec_angle_deg")), numstr(col(i, "coil_diameter")),
                      numstr(col(i, "detect_coil")), numstr(nc), col(i, "pulse_sequence"),
                      numstr(col(i, "pulse_width")), numstr(col(i, "year")),
-                     folder, joinpath(folder, "Processed", target), sheetf, kind])
+                     folder, joinpath(folder, "Processed", basename(mf)), sheetf, kind])
         @printf("%-10s %-45s %s%s\n", fid, target, kind, target == sheetf ? "  (= sheet)" : "")
     end
     isempty(rows) && error("no sites written")
