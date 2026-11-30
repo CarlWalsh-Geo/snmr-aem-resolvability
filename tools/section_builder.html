@@ -150,7 +150,15 @@
         <input type="number" id="g-m" min="1" max="3" step="0.05"></div>
       <div class="gfield"><label for="g-p">p_clay</label>
         <input type="number" id="g-p" min="0" max="4" step="0.1"></div>
-      <button id="btn-reset" type="button">Reset to Calivil/Renmark</button>
+      <div class="gfield"><label for="g-sdphi"
+        title="log-normal scatter applied to phi within each unit. 0 means the built column is exactly the column drawn here. The shipped scenarios use 0.10.">sd log phi <span class="hint">?</span></label>
+        <input type="number" id="g-sdphi" min="0" max="0.5" step="0.01"></div>
+      <div class="gfield"><label for="g-sdclay"
+        title="log-normal scatter applied to the clay fraction within each unit. 0 means the built column is exactly the column drawn here. The shipped scenarios use 0.15.">sd log clay <span class="hint">?</span></label>
+        <input type="number" id="g-sdclay" min="0" max="0.5" step="0.01"></div>
+      <button id="btn-scatter" type="button"
+        title="With either deviation above zero, shade the range the scatter can move theta and sigma_bulk to. Exact +/-1 sigma bounds, not a drawn realisation: the build makes its own draw and this page cannot reproduce it.">show scatter</button>
+      <button id="btn-reset" type="button">Reset to a generic section</button>
     </div>
   </header>
 
@@ -230,8 +238,21 @@
   // measurements, and to set sigma_clay directly wherever you have something
   // better. The loader agrees: an explicit sigma_clay wins, and giving both it
   // and clay_mineral is an error there, so the TOML emits the value.
-  var MINERAL_PRESET = {kaolinite:0.15, illite:0.50, mixed:0.80, smectite:2.00};
-  var MINERAL_ORDER = ["kaolinite","illite","mixed","smectite"];
+  // SILT IS A GRAIN SIZE, NOT A CLAY MINERAL, and it is here on purpose. The
+  // results page bands sigma_clay as sand <0.01 | silt 0.01-0.1 | kaolinite
+  // 0.1-0.3 | illite 0.3-1 | smectite 1-2, and this page's chips began at
+  // kaolinite 0.15 -- so the whole silt band was reachable on the slider and
+  // had no preset, which made low-surface-conduction material look like an
+  // off-scale kaolinite rather than a thing in its own right. 0.05 is the
+  // middle of that band.
+  //
+  // Lithology.jl's MINERALOGY has only kaolinite, illite and smectite, with
+  // CEC ranges; silt has no entry there and does not need one, because the
+  // TOML emits a numeric sigma_clay rather than a clay_mineral name (see the
+  // note below, and drawToml). "mixed" has been in the same position for the
+  // same reason.
+  var MINERAL_PRESET = {silt:0.05, kaolinite:0.15, illite:0.50, mixed:0.80, smectite:2.00};
+  var MINERAL_ORDER = ["silt","kaolinite","illite","mixed","smectite"];
   function mineralLabel(v){
     var lo = null, hi = null;
     for(var i=0;i<MINERAL_ORDER.length;i++){
@@ -257,21 +278,42 @@
       // Defaulting to the shipped name meant opening this, nudging a slider and
       // building would overwrite the 2P truth.
       name:"my_section", zmax:200, m_archie:1.7, p_clay:1.5,
+      // ZERO, SO THE PAGE DRAWS WHAT BUILDS. These used to be written into the
+      // TOML as 0.10 and 0.15 with no control and no display, so
+      // SNMRAEMSynthetics applied correlated log-normal jitter the page never
+      // showed: on this very default the built aquitard came out at clay 0.68
+      // against the 0.60 drawn, phi 0.39 against 0.42, and theta_SMR moved
+      // with them. Anyone nudging a slider to hit a target theta_SMR was
+      // aiming at a number the build would not produce.
+      //
+      // The page cannot draw the jitter: it comes from a Cholesky draw on a
+      // squared-exponential kernel in gp_draw, and reproducing that in
+      // JavaScript to the 1e-9 the Julia tests hold it to is not a thing to
+      // attempt. So the honest fix is the other one -- default the scatter to
+      // zero, which makes the built column identical to the drawn one, and put
+      // the two deviations on screen so raising them is a decision rather than
+      // a surprise. The shipped scenarios' values (0.10 and 0.15) are in the
+      // tooltips.
+      sd_phi:0.0, sd_clay:0.0,
+      // GENERIC, and deliberately not a named basin. This used to open on the
+      // Murray Basin section -- Shepparton, Calivil, a clay aquitard, Renmark,
+      // weathered Palaeozoic -- which made a particular stratigraphy look like
+      // the starting point for any scenario, and left real formation names on
+      // a column whose numbers the user was about to change. The lithology
+      // names are the generic ones LITH already uses, and the role (cover,
+      // aquifer, aquitard, basement) is what the label says.
       units:[
-        {top:0,  name:"Shepparton Fm, unsaturated", lith:"sandy clay",        sclay:0.80, phi:0.33, S:1.0, clay:0.40, sw:0.05},
-        {top:4,  name:"Shepparton Fm, clay cap",    lith:"clay",              sclay:0.80, phi:0.35, S:1.0, clay:0.45, sw:0.05},
-        {top:18, name:"Calivil Fm — AQUIFER 1",     lith:"sand",              sclay:0.15, phi:0.30, S:1.0, clay:0.08, sw:0.08},
-        {top:34, name:"clay aquitard — CONFINING",  lith:"clay",              sclay:0.80, phi:0.42, S:1.0, clay:0.65, sw:0.30},
-        {top:46, name:"Renmark Gp — AQUIFER 2",     lith:"sand",              sclay:0.15, phi:0.28, S:1.0, clay:0.10, sw:0.60},
-        {top:62, name:"weathered Palaeozoic",       lith:"weathered bedrock", sclay:0.15, phi:0.12, S:1.0, clay:0.30, sw:1.00},
-        {top:78, name:"saprock",                    lith:"saprock",           sclay:0.15, phi:0.06, S:1.0, clay:0.12, sw:1.20},
-        {top:85, name:"unweathered Palaeozoic",     lith:"fresh bedrock",     sclay:0.15, phi:0.02, S:1.0, clay:0.03, sw:1.50}
+        {top:0,  name:"cover",            lith:"sandy clay",        sclay:0.50, phi:0.33, S:1.0, clay:0.40, sw:0.05},
+        {top:10, name:"AQUIFER",          lith:"sand",              sclay:0.15, phi:0.30, S:1.0, clay:0.08, sw:0.08},
+        {top:30, name:"aquitard",         lith:"clay",              sclay:0.50, phi:0.42, S:1.0, clay:0.60, sw:0.30},
+        {top:45, name:"weathered basement", lith:"weathered bedrock", sclay:0.15, phi:0.12, S:1.0, clay:0.30, sw:1.00},
+        {top:70, name:"basement",         lith:"fresh bedrock",     sclay:0.15, phi:0.02, S:1.0, clay:0.03, sw:1.50}
       ]
     };
   }
 
   var S = load() || defaultSection();
-  var sel = 2;                                   // open on the target aquifer
+  var sel = 1;                                   // open on the target aquifer
 
   function save(){ try{ localStorage.setItem("section-builder-2", JSON.stringify(S)); }catch(e){} }
   function load(){
@@ -291,6 +333,11 @@
       return o;
     }catch(e){ return null; }
   }
+  // A section saved before these existed has neither key; treat that as 0 for
+  // the same reason the default is 0 -- a reopened section must build what it
+  // draws, not silently acquire the old hardcoded scatter.
+  function sdPhi(){ return isFinite(S.sd_phi) ? Math.max(0, S.sd_phi) : 0; }
+  function sdClay(){ return isFinite(S.sd_clay) ? Math.max(0, S.sd_clay) : 0; }
   function guessLith(u){
     if(u.phi < 0.05) return "fresh bedrock";
     if(u.phi < 0.09) return "saprock";
@@ -303,6 +350,132 @@
 
   // ── the two forward models, from SNMRAEMSynthetics.jl ────────────────────
   // Simandoux uses TOTAL water phi*S; the SMR form removes the clay-bound part.
+  // ── the clay triple, matching tools/make_report.jl's results page ───────
+  //
+  // There: clay sigma, clay fraction, clay carries, kept consistent, with
+  // impossible combinations BLOCKED rather than clamped after the fact -- the
+  // slider being moved is limited to what the other two allow, and every
+  // slider's `max` is reset so a handle cannot be dragged into an impossible
+  // state at all.
+  //
+  // THE ONE DIFFERENCE, and it is forced by the algebra. On the results page
+  // sigma_bulk is FIXED (the gate's window conductance), so the constraint is
+  //   fraction x sigma_clay <= 0.95 sigma_bulk
+  // and clay carrying more than the formation has is the impossible state.
+  // Here sigma_bulk is a SUM (Simandoux: water term + clay term), so the clay
+  // term can never exceed it -- it is a component, not a share of a fixed
+  // total. The same rule becomes a constraint on the SHARE:
+  //   share = clay / (water + clay) <= CARRIES_MAX
+  //   <=>  clay <= CARRIES_MAX/(1 - CARRIES_MAX) x water
+  // which at 0.95 is clay <= 19 x water. Expressed this way the two pages
+  // refuse the same states and the number under "clay share of sigma_bulk"
+  // means the same thing on both.
+  //
+  // CARRIES_MAX is 0.95, not 1: a formation whose conductivity is all clay
+  // leaves nothing for the pore water, so sigma_w becomes unidentifiable and
+  // the Archie inversion the analysis rests on has no solution.
+  var CARRIES_MAX = 0.95, CLAY_FRAC_MAX = 0.95;
+  // SNMRAEMSynthetics.jl PHI_CLAMP. Mirrored here so the page cannot offer a
+  // porosity the build will quietly reduce.
+  var PHI_CLAMP = 0.5;
+  function waterTerm(u, m){ return u.sw * Math.pow(u.phi * u.S, m); }
+  function clayTerm(u){ return sclayOf(u) * u.clay; }
+  function clayShare(u){
+    var w = waterTerm(u, S.m_archie), c = clayTerm(u), t = w + c;
+    return t > 0 ? c/t : 0;
+  }
+  // The band names the results page uses on its clay-sigma tooltip, so the
+  // same value reads the same way in both places.
+  function clayName(sc){
+    return sc < 0.01 ? "(sand)"      : sc < 0.1 ? "(silt)"
+         : sc < 0.3  ? "(kaolinite)" : sc < 1.0 ? "(illite)" : "(smectite)";
+  }
+
+  // Keep the three consistent, and block what cannot be reached. `from` is
+  // which control the user moved: "carr" recomputes the fraction (sigma_clay
+  // is the material property a reader is more likely to be asserting), the
+  // other two recompute what clay carries.
+  function coupleClay(from){
+    var u = S.units[sel]; if(!u) return;
+    var eCS = document.getElementById("u-sclay"),
+        eCF = document.getElementById("u-clay"),
+        eK  = document.getElementById("u-carr");
+    if(!eCS || !eCF || !eK) return;
+    var w = waterTerm(u, S.m_archie);
+    var prodMax = w * CARRIES_MAX/(1 - CARRIES_MAX);   // see the note above
+    var sc = sclayOf(u), cf = u.clay;
+    if(from === "carr"){
+      var share = Math.min(+eK.value/100, CARRIES_MAX);
+      // share = c/(w+c)  =>  c = w share/(1-share)
+      var c = share >= 1 ? prodMax : w*share/(1 - share);
+      cf = sc > 0 ? c/sc : 0;
+      if(cf > CLAY_FRAC_MAX){      // not reachable at this sigma_clay
+        cf = CLAY_FRAC_MAX;
+        eK.value = Math.round(100*CARRIES_MAX*0 + 100*(sc*cf)/Math.max(w + sc*cf, 1e-12));
+      }
+      u.clay = cf; eCF.value = cf;
+    }else{
+      if(from === "sclay" && cf > 0 && sc*cf > prodMax) sc = prodMax/cf;
+      if(from === "clay"  && sc > 0 && sc*cf > prodMax) cf = prodMax/sc;
+      u.sclay = sc; u.clay = cf;
+      eCS.value = sc; eCF.value = cf;
+      eK.value = Math.round(100*clayShare(u));
+    }
+    // and move the stops, so a handle cannot be dragged there in the first place
+    eCF.max = Math.min(CLAY_FRAC_MAX, prodMax/Math.max(sclayOf(u), 1e-12));
+    eCS.max = Math.max(0.01, Math.min(2.5, u.clay > 0 ? prodMax/u.clay : 2.5));
+    eK.max  = Math.round(100*CARRIES_MAX);
+    document.getElementById("u-sclay-v").textContent = fmt(u.sclay, 2);
+    document.getElementById("u-clay-v").textContent  = fmt(u.clay, 2);
+    document.getElementById("u-carr-v").textContent  = fmt(+eK.value, 0);
+    document.getElementById("u-sclay-h").textContent = mineralLabel(u.sclay) + " \u00b7 " +
+      clayName(u.sclay) + ". Free, not a mineral choice: the mineral values are "+
+      "indicative, not measurements.";
+  }
+
+  // ── what the scatter does, computed rather than drawn ───────────────────
+  //
+  // A BUTTON THAT DREW A REALISATION WOULD BE A PICTURE OF A COLUMN THAT WILL
+  // NOT HAPPEN, and that is worth spelling out because it is the obvious thing
+  // to build. The build's randomness is Julia's:
+  //
+  //   gp_draw   Cholesky of exp(-0.5((zi-zj)/corr)^2) + 1e-8 I, times
+  //             randn(Xoshiro(seed), n)
+  //   trans     tmin + (tmax-tmin)*rand(rng, nunits-1)  -- the boundary widths
+  //             are drawn too
+  //
+  // Reproducing that in JavaScript needs Xoshiro256++ with Julia's seeding AND
+  // its ziggurat randn, bit for bit. test_paper_3P already records that this
+  // reproduction is machine- and thread-dependent at the 1e-10 level between
+  // two JULIA runs. A JavaScript draw would be a different realisation with
+  // different boundary widths -- statistically similar, and wrong in every
+  // number, with nothing on screen to say which parts were real.
+  //
+  // What IS exact is the ENVELOPE. The jitter is multiplicative log-normal,
+  //   phi  = clamp(phi0  * exp(g*sd_phi),  0.005, PHI_CLAMP)
+  //   clay = clamp(clay0 * exp(g*sd_clay), 0,     1)
+  // with g a unit-variance field, so the +/-1 sigma bounds on each unit are
+  // phi0*exp(-+sd) and clay0*exp(-+sd) exactly, with no draw involved. theta
+  // and sigma_bulk are monotone in each, so their bounds come from the corner
+  // combinations. That answers the question a realisation is wanted for --
+  // does this scatter move theta enough to matter here -- and it cannot be
+  // mistaken for the column that will be built.
+  function phiJit(u, k){ return Math.min(PHI_CLAMP, Math.max(0.005, u.phi*Math.exp(k*sdPhi()))); }
+  function clayJit(u, k){ return Math.min(1, Math.max(0, u.clay*Math.exp(k*sdClay()))); }
+  // theta rises with phi and FALLS with clay, so its extremes are the opposite
+  // corners; sigma_bulk rises with both.
+  function thetaBand(u, p){
+    var lo = thetaSMR({phi:phiJit(u,-1), S:u.S, clay:clayJit(u,+1)}, p);
+    var hi = thetaSMR({phi:phiJit(u,+1), S:u.S, clay:clayJit(u,-1)}, p);
+    return [Math.min(lo,hi), Math.max(lo,hi)];
+  }
+  function sigBand(u, m){
+    var lo = sigmaBulk({phi:phiJit(u,-1), S:u.S, clay:clayJit(u,-1), sw:u.sw, sclay:sclayOf(u)}, m);
+    var hi = sigmaBulk({phi:phiJit(u,+1), S:u.S, clay:clayJit(u,+1), sw:u.sw, sclay:sclayOf(u)}, m);
+    return [Math.min(lo,hi), Math.max(lo,hi)];
+  }
+  function scatterOn(){ return (sdPhi() > 0 || sdClay() > 0) && S.show_scatter !== false; }
+
   function thetaSMR(u, p){ return u.phi * u.S * Math.pow(1 - u.clay, p); }
   function sigmaBulk(u, m){ return u.sw * Math.pow(u.phi * u.S, m) + sclayOf(u) * u.clay; }
   function sclayOf(u){ return isFinite(u.sclay) && u.sclay > 0 ? u.sclay : 0.5; }
@@ -492,6 +665,38 @@
       g.push('<rect x="'+CV_L+'" y="'+yA.toFixed(1)+'" width="'+(CV_W-CV_L-CV_R)+'" height="'+
              Math.max(1,(yB-yA)).toFixed(1)+'" fill="'+cssvar("--sel")+'" opacity="0.07"/>');
     }
+    // THE SCATTER ENVELOPE, and the gradational boundaries, both of which are
+    // differences between this page's stairs and the built column.
+    function band(xBase, w, bandOf, scale){
+      var d1 = [], d2 = [], i2, u2, y0, y1, b;
+      for(i2=0;i2<S.units.length;i2++){
+        u2 = S.units[i2]; y0 = yOf(u2.top); y1 = yOf(unitBot(i2)); b = bandOf(u2);
+        d1.push((i2===0?"M":"L")+(xBase+scale(b[0])*w).toFixed(1)+" "+y0.toFixed(1));
+        d1.push("L"+(xBase+scale(b[0])*w).toFixed(1)+" "+y1.toFixed(1));
+      }
+      for(i2=S.units.length-1;i2>=0;i2--){
+        u2 = S.units[i2]; y0 = yOf(u2.top); y1 = yOf(unitBot(i2)); b = bandOf(u2);
+        d2.push("L"+(xBase+scale(b[1])*w).toFixed(1)+" "+y1.toFixed(1));
+        d2.push("L"+(xBase+scale(b[1])*w).toFixed(1)+" "+y0.toFixed(1));
+      }
+      return d1.join(" ")+" "+d2.join(" ")+" Z";
+    }
+    if(scatterOn()){
+      g.push('<path d="'+band(xT, wT, function(u){return thetaBand(u,p);}, thScale)+
+             '" fill="'+cssvar("--theta")+'" opacity="0.16" stroke="none"/>');
+      g.push('<path d="'+band(xS, wS, function(u){return sigBand(u,m);}, sgScale)+
+             '" fill="'+cssvar("--sigma")+'" opacity="0.16" stroke="none"/>');
+    }
+    // The contacts are GRADATIONAL in the build, over a width drawn between
+    // transition_min and transition_max, so the step this page draws is never
+    // what gets built at a boundary. Shown as the extent that width can cover.
+    for(i=1;i<S.units.length;i++){
+      var yc = yOf(S.units[i].top), ylo = yOf(Math.max(0, S.units[i].top - TRANSITION_MAX/2)),
+          yhi = yOf(Math.min(S.zmax, S.units[i].top + TRANSITION_MAX/2));
+      g.push('<rect x="'+CV_L+'" y="'+ylo.toFixed(1)+'" width="'+(CV_W-CV_L-CV_R)+
+             '" height="'+Math.max(1,(yhi-ylo)).toFixed(1)+'" fill="'+cssvar("--line")+
+             '" opacity="0.10"/>');
+    }
     g.push('<text class="ax" x="'+xT+'" y="'+(CV_H-6)+'">0</text>');
     g.push('<text class="ax" x="'+(xT+wT)+'" y="'+(CV_H-6)+'" text-anchor="end">'+fmt(thMax,2)+'</text>');
     g.push('<text class="ulab" x="'+xT+'" y="9" fill="'+cssvar("--theta")+'">&#952; free water v/v</text>');
@@ -530,11 +735,35 @@
            '<select id="u-lith">'+opts+'</select>'+
            '<span class="hint">sets the symbol, and <button type="button" class="chip" id="u-fill">'+
            'fill phi, clay and sigma_clay from it</button></span></div>');
-    h.push(slider("u-phi","phi — porosity v/v", 0.01, 0.6, 0.01, u.phi,
-                  "fraction of bulk volume. Must be in (0,1).", 2));
+    // GEOMETRY IN THE INSPECTOR, not only on the chart. Thickness could be set
+    // only by dragging a contact, which is fiddly for a 0.5 m change and was
+    // the one control reported as not working. These two are the same quantity
+    // by a reliable route: `top` moves this unit's own contact, `thickness`
+    // moves the contact BELOW it (or zmax, for the last unit), both clamped by
+    // MIN_THICK exactly as a drag is.
+    if(sel > 0){
+      h.push(slider("u-top","top — m", unitTopLo(sel), unitTopHi(sel), 0.5, u.top,
+                    "depth of this unit's upper contact. The first unit's top is "+
+                    "pinned at 0.", 1));
+    }
+    h.push(slider("u-thick","thickness — m", MIN_THICK, thickMax(sel), 0.5,
+                  unitBot(sel) - u.top,
+                  sel + 1 < S.units.length
+                    ? "moves the contact below; the units under it keep their thicknesses"
+                    : "the last unit runs to zmax, so this moves zmax", 1));
+    // CEILING 0.5, NOT 0.6. SNMRAEMSynthetics clamps porosity to PHI_CLAMP =
+    // 0.5 on the way in -- `clamp.(phi0 .* exp.(g .* sd), 0.005, 0.5)` -- and
+    // that clamp applies even at sd = 0, where exp(0) = 1. Measured: a unit set
+    // to phi = 0.55 here built at 0.50, moving its theta_SMR from 0.1063 to
+    // 0.126 and sigma_bulk from 0.3687 to 0.3923, with nothing on screen
+    // saying so. A slider that reaches 0.6 was offering values the build
+    // silently refuses.
+    h.push(slider("u-phi","phi — porosity v/v", 0.01, PHI_CLAMP, 0.01, u.phi,
+                  "fraction of bulk volume. Capped at "+PHI_CLAMP+", which is the "+
+                  "clamp SNMRAEMSynthetics applies on the way in.", 2));
     h.push(slider("u-S","S — saturation", 0.05, 1, 0.01, u.S,
                   "fraction of that porosity holding water", 2));
-    h.push(slider("u-clay","clay — matrix fraction", 0, 1, 0.01, u.clay,
+    h.push(slider("u-clay","clay — matrix fraction", 0, CLAY_FRAC_MAX, 0.01, u.clay,
                   "removes free water and adds surface conduction", 2));
     var chips = '<span class="chips">';
     for(var j=0;j<MINERAL_ORDER.length;j++){
@@ -544,9 +773,22 @@
                '" data-sclay="'+MINERAL_PRESET[mk]+'">'+mk+'</button>';
     }
     chips += '</span>';
-    h.push(slider("u-sclay","sigma_clay — clay surface S/m", 0.02, 2.5, 0.01, sclayOf(u),
-                  mineralLabel(sclayOf(u))+". Free, not a mineral choice: the mineral "+
+    // Floor 0.01, not 0.02: the results page's slider starts at 10^-2, and at
+    // 0.02 the lower half of the silt band could not be reached at all.
+    h.push(slider("u-sclay","sigma_clay — clay surface S/m", 0.01, 2.5, 0.01, sclayOf(u),
+                  mineralLabel(sclayOf(u))+" &middot; "+clayName(sclayOf(u))+
+                  ". Free, not a mineral choice: the mineral "+
                   "values are indicative, not measurements.", 2, chips));
+    // THE THIRD CONTROL, matching tools/make_report.jl's results page. There
+    // the reader has clay sigma, clay fraction and "clay carries" and the
+    // three stay consistent; here only the first two existed and the share was
+    // a read-only number at the bottom. Same three controls, same coupling,
+    // same blocking of impossible combinations -- see couple() for the one
+    // difference the algebra forces.
+    h.push(slider("u-carr","clay carries — share of sigma_bulk %", 0,
+                  Math.round(100*CARRIES_MAX), 1, Math.round(100*clayShare(u)),
+                  "fraction x sigma_clay as a share of sigma_bulk. Moving this "+
+                  "moves the fraction, since sigma_clay is the material property.", 0));
     h.push(slider("u-sw","sigma_w — pore water S/m", 0.005, 3, 0.005, u.sw,
                   "≈ "+Math.round(u.sw*MGL_PER_SM).toLocaleString()+" mg/L TDS", 3));
     document.getElementById("inspector").innerHTML = h.join("");
@@ -567,15 +809,40 @@
       '<span class="k">&sigma; from clay surfaces</span><span class="s">'+fmt(sc,4)+'</span>'+
       '<span class="k">&sigma;<sub>bulk</sub> total</span><span class="s">'+fmt(sb,4)+' S/m</span>'+
       '<span class="k">pore water as TDS</span><span>'+Math.round(u.sw*MGL_PER_SM).toLocaleString()+' mg/L</span>'+
-      '<span class="k">clay share of &sigma;<sub>bulk</sub></span><span>'+Math.round(100*sc/sb)+'%</span>';
+      '<span class="k">clay share of &sigma;<sub>bulk</sub></span><span>'+Math.round(100*sc/sb)+'%</span>'+
+      (scatterOn() ? (function(){
+        var tb = thetaBand(u, S.p_clay), sgb = sigBand(u, S.m_archie);
+        return '<span class="k">&theta; range from the scatter</span><span class="t">'+
+               fmt(tb[0],3)+' to '+fmt(tb[1],3)+'</span>'+
+               '<span class="k">&sigma;<sub>bulk</sub> range from the scatter</span><span class="s">'+
+               fmt(sgb[0],4)+' to '+fmt(sgb[1],4)+' S/m</span>';
+      })() : "");
   }
 
   // ── checks, mirroring the Julia validation ──────────────────────────────
   function drawChecks(){
     var is = [], i, u;
+    // THE ONE THING THIS PAGE CANNOT SHOW. With either deviation above zero,
+    // SNMRAEMSynthetics applies a correlated log-normal draw within each unit
+    // and the built column is NOT the column on screen. Measured on the
+    // generic default at the old hardcoded 0.10/0.15: the aquitard built at
+    // clay 0.68 against 0.60 drawn and phi 0.39 against 0.42, with theta_SMR
+    // following. That is a fine thing to want and a bad thing to not be told,
+    // so it is stated here whenever it is on.
+    if(sdPhi() > 0 || sdClay() > 0)
+      is.push(["w", "sd log phi "+fmt(sdPhi(),2)+" / sd log clay "+fmt(sdClay(),2)+
+                    ": the built column will differ from the one drawn here, by "+
+                    "roughly that much within each unit. Set both to 0 to build "+
+                    "exactly what you see."]);
     for(i=0;i<S.units.length;i++){
       u = S.units[i];
       if(!(u.phi > 0 && u.phi < 1)) is.push(["e", "unit "+(i+1)+": phi "+u.phi+" is not in (0,1)"]);
+      // A section saved while the slider still reached 0.6 can carry a value
+      // the build will clamp; the slider cannot reach it any more, so this is
+      // the only place it would surface.
+      if(u.phi > PHI_CLAMP) is.push(["e", "unit "+(i+1)+": phi "+fmt(u.phi,2)+
+        " exceeds "+PHI_CLAMP+" and the build will clamp it to "+PHI_CLAMP+
+        ", changing theta_SMR and sigma_bulk without warning. Lower it."]);
       if(!(u.clay >= 0 && u.clay <= 1)) is.push(["e", "unit "+(i+1)+": clay is not in [0,1]"]);
       if(!(u.sw > 0)) is.push(["e", "unit "+(i+1)+": sigma_w must be positive"]);
       if(!(sclayOf(u) > 0)) is.push(["e", "unit "+(i+1)+": sigma_clay must be positive"]);
@@ -631,8 +898,10 @@
     L.push("[variability]");
     L.push("seed            = 20261012");
     L.push("corr_length     = 6.0");
-    L.push("log_sd_phi      = 0.10");
-    L.push("log_sd_clay     = 0.15");
+    L.push("log_sd_phi      = "+fmt(sdPhi(),2)+
+           (sdPhi() === 0 ? "        # 0: the built column is the column drawn" : ""));
+    L.push("log_sd_clay     = "+fmt(sdClay(),2)+
+           (sdClay() === 0 ? "        # 0: the built column is the column drawn" : ""));
     L.push("transition_min  = "+fmt(TRANSITION_MIN,1));
     L.push("transition_max  = "+fmt(TRANSITION_MAX,1));
     for(i=0;i<S.units.length;i++){
@@ -664,13 +933,33 @@
 
   function render(){
     drawColumn(); bindColumn(); drawKey(); drawCurves();
-    drawInspector(); bindInspector(); drawChecks(); drawToml(); save();
+    drawInspector(); bindInspector();
+    // Set the stops for the unit now shown. drawInspector writes each slider's
+    // static range; only the coupler knows what THIS unit's water term allows,
+    // so without this the handles start free and only tighten after the first
+    // move -- a reader could open on an impossible state and never see it.
+    coupleClay("water");
+    drawChecks(); drawToml(); save();
   }
   function lightRender(){     // after a slider move: no inspector rebuild
     drawColumn(); bindColumn(); drawCurves(); drawDerived(); drawChecks(); drawToml(); save();
   }
 
   // ── interaction ─────────────────────────────────────────────────────────
+  // The same bounds clampTop enforces, exposed so the inspector's sliders
+  // cannot be dragged past them either -- one definition, two controls.
+  function unitTopLo(i){ return i > 0 ? S.units[i-1].top + MIN_THICK : 0; }
+  function unitTopHi(i){
+    return (i+1 < S.units.length ? S.units[i+1].top : S.zmax) - MIN_THICK;
+  }
+  // Thickening the last unit extends zmax; thickening any other pushes the
+  // contact below it down, and everything under that keeps its thickness, so
+  // the only ceiling is zmax less what the units below need.
+  function thickMax(i){
+    if(i + 1 >= S.units.length) return Math.max(MIN_THICK, S.zmax - S.units[i].top);
+    var below = S.units.length - 1 - i;        // contacts that must still fit
+    return Math.max(MIN_THICK, S.zmax - S.units[i].top - below*MIN_THICK);
+  }
   function clampTop(i, z){
     var lo = S.units[i-1].top + MIN_THICK;
     var hi = (i+1 < S.units.length ? S.units[i+1].top : S.zmax) - MIN_THICK;
@@ -689,28 +978,75 @@
       var i = +n.dataset.contact;
       n.addEventListener("pointerdown", function(e){
         e.preventDefault();
-        // Capture, so the events retarget to this handle and the listeners can
-        // live on it rather than on window. The first version attached them to
-        // window and removed them on pointerup ONLY, so a cancelled drag (a
-        // tablet gesture taking over, the pointer leaving the window) left the
-        // move listener attached and the contact kept following the pointer.
-        try { n.setPointerCapture(e.pointerId); } catch (_) {}
-        var box = svg.getBoundingClientRect();
+        // THE DRAG USED TO ADVANCE ONE STEP AND DIE, and both reasons are here.
+        //
+        // 1. THE LISTENERS CANNOT LIVE ON THE HANDLE. move() calls
+        //    lightRender(), lightRender() calls drawColumn(), and drawColumn
+        //    ends with
+        //        document.getElementById("col").outerHTML = ...
+        //    which REPLACES the whole SVG and destroys this very node. A
+        //    detached node receives no further pointermove and holds no useful
+        //    pointer capture, so the contact moved once and then stopped,
+        //    and the handle had to be re-grabbed for every half-metre.
+        //    The keyboard path at the bottom of this function already worked
+        //    around the same rebuild by re-querying the handle and refocusing
+        //    it -- the tell that this was known and only half fixed.
+        //
+        //    They were moved onto the handle because window listeners removed
+        //    on pointerup ALONE leaked on a cancelled drag (a tablet gesture
+        //    taking over, the pointer leaving the window) and the contact kept
+        //    following the pointer. An AbortController fixes that properly:
+        //    one abort() tears down every listener whatever ends the drag, so
+        //    the listeners can go back on window where they survive the
+        //    rebuild.
+        //
+        // 2. THE COORDINATE MAPPING WAS AN APPROXIMATION.
+        //        y = (ev.clientY - box.top) * (COL_H / box.height)
+        //    assumes the rendered box has the viewBox's own aspect ratio. The
+        //    SVG declares viewBox="0 0 300 520" with no width or height, so CSS
+        //    sizes it and the default preserveAspectRatio="xMidYMid meet"
+        //    letterboxes whenever the box is a different shape -- then the
+        //    scale is wrong AND there is an unaccounted vertical offset, so the
+        //    contact sits away from the pointer and drifts as you drag.
+        //    getScreenCTM() is the element's real client-to-user transform;
+        //    inverting it is exact at any size or aspect, and it is re-read
+        //    each move because the node it belongs to keeps being replaced.
+        var ac = new AbortController(), opt = { signal: ac.signal };
+        function userY(ev){
+          var el = document.getElementById("col");
+          if(!el) return null;
+          var m = el.getScreenCTM && el.getScreenCTM();
+          if(m){
+            // DOMPoint first: createSVGPoint is deprecated, though Chrome and
+            // Firefox both still have it, so it stays as the fallback.
+            if(typeof DOMPoint === "function")
+              return new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m.inverse()).y;
+            var pt = el.createSVGPoint();
+            pt.x = ev.clientX; pt.y = ev.clientY;
+            return pt.matrixTransform(m.inverse()).y;
+          }
+          var b = el.getBoundingClientRect();   // only if getScreenCTM is absent
+          return (ev.clientY - b.top) * (COL_H / b.height);
+        }
         function move(ev){
-          var y = (ev.clientY - box.top) * (COL_H / box.height);
+          var y = userY(ev); if(y === null) return;
           S.units[i].top = Math.round(clampTop(i, zOf(y))*2)/2;
           lightRender();
         }
         function end(){
-          n.removeEventListener("pointermove", move);
-          n.removeEventListener("pointerup", end);
-          n.removeEventListener("pointercancel", end);
-          try { n.releasePointerCapture(e.pointerId); } catch (_) {}
+          ac.abort();
           render();
+          // render() rebuilds the column too, so the node that was focused is
+          // gone; put focus back on the contact by id, as the keyboard path does.
+          var hh = document.getElementById("col").querySelector('[data-contact="'+i+'"]');
+          if(hh) hh.focus();
         }
-        n.addEventListener("pointermove", move);
-        n.addEventListener("pointerup", end);
-        n.addEventListener("pointercancel", end);
+        window.addEventListener("pointermove", move, opt);
+        window.addEventListener("pointerup", end, opt);
+        window.addEventListener("pointercancel", end, opt);
+        // A drag interrupted by the window losing focus must end too, or the
+        // contact follows the pointer back in.
+        window.addEventListener("blur", end, opt);
       });
       n.addEventListener("keydown", function(e){
         var d = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
@@ -732,22 +1068,54 @@
     on("u-fill","click", function(){
       var k = lithOf(u), pre = LITH[k];
       u.phi = pre.phi; u.clay = pre.clay; u.sclay = pre.sclay;
-      render();
+      render();                     // rebuilds the inspector, then reconcile
+      coupleClay("water");
     });
+    // phi, S and sigma_w all change the WATER term, so each of them moves the
+    // ceiling on what clay may carry: the coupler is re-run after every one,
+    // not just after the two clay controls. Without that, raising sigma_w and
+    // then dragging the fraction could walk past a stop computed for the old
+    // water term -- which is exactly the hole the first version of this on the
+    // results page had.
     [["u-phi","phi",2],["u-S","S",2],["u-clay","clay",2],["u-sw","sw",3]].forEach(function(t){
       on(t[0],"input", function(e){
         u[t[1]] = parseFloat(e.target.value);
         document.getElementById(t[0]+"-v").textContent = fmt(u[t[1]], t[2]);
         if(t[1] === "sw") document.getElementById("u-sw-h").textContent =
           "≈ "+Math.round(u.sw*MGL_PER_SM).toLocaleString()+" mg/L TDS";
+        coupleClay(t[1] === "clay" ? "clay" : "water");
         lightRender();
       });
     });
+    on("u-carr","input", function(){ coupleClay("carr"); lightRender(); });
+    // GEOMETRY. render(), not lightRender(): both of these change what the
+    // other geometry slider may be set to, so the inspector has to be rebuilt
+    // with the new stops. lightRender() deliberately skips that, which would
+    // leave a handle able to travel past MIN_THICK on the next drag.
+    on("u-top","input", function(e){
+      u.top = Math.round(clampTop(sel, parseFloat(e.target.value))*2)/2;
+      render();
+    });
+    on("u-thick","input", function(e){
+      var want = Math.max(MIN_THICK, parseFloat(e.target.value));
+      if(sel + 1 < S.units.length){
+        // Shift the contact below by the difference, and carry every unit
+        // under it by the same amount so their thicknesses are preserved.
+        var d = (u.top + want) - S.units[sel+1].top;
+        var k, lastBot = S.units[S.units.length-1].top + d + MIN_THICK;
+        if(lastBot > S.zmax) d -= (lastBot - S.zmax);    // do not run past zmax
+        if(Math.abs(d) < 1e-9){ return; }
+        for(k = sel+1; k < S.units.length; k++)
+          S.units[k].top = Math.round((S.units[k].top + d)*2)/2;
+      }else{
+        S.zmax = Math.max(Math.round((u.top + want)*2)/2, u.top + MIN_THICK);
+        document.getElementById("g-zmax").value = S.zmax;
+      }
+      render();
+    });
     on("u-sclay","input", function(e){
       u.sclay = parseFloat(e.target.value);
-      document.getElementById("u-sclay-v").textContent = fmt(u.sclay,2);
-      document.getElementById("u-sclay-h").textContent = mineralLabel(u.sclay) +
-        ". Free, not a mineral choice: the mineral values are indicative, not measurements.";
+      coupleClay("sclay");
       document.querySelectorAll("button.chip.mineral").forEach(function(b){
         b.classList.toggle("on", Math.abs(u.sclay - parseFloat(b.dataset.sclay)) < 0.005);
       });
@@ -755,12 +1123,12 @@
     });
     document.querySelectorAll("button.chip.mineral").forEach(function(b){
       b.addEventListener("click", function(){
+        // A chip sets sigma_clay directly and so can land past the stop the
+        // sliders enforce; it goes through the coupler for the same reason.
         u.sclay = parseFloat(b.dataset.sclay);
         var r = document.getElementById("u-sclay");
         if(r) r.value = u.sclay;
-        document.getElementById("u-sclay-v").textContent = fmt(u.sclay,2);
-        document.getElementById("u-sclay-h").textContent = mineralLabel(u.sclay) +
-          ". Free, not a mineral choice: the mineral values are indicative, not measurements.";
+        coupleClay("sclay");
         document.querySelectorAll("button.chip.mineral").forEach(function(b2){
           b2.classList.toggle("on", Math.abs(u.sclay - parseFloat(b2.dataset.sclay)) < 0.005);
         });
@@ -772,6 +1140,7 @@
   function g(id){ return document.getElementById(id); }
   g("g-name").value = S.name; g("g-zmax").value = S.zmax;
   g("g-m").value = S.m_archie; g("g-p").value = S.p_clay;
+  g("g-sdphi").value = sdPhi(); g("g-sdclay").value = sdClay();
   g("g-name").addEventListener("input", function(e){ S.name = e.target.value.replace(/\s+/g,"_"); drawToml(); save(); });
   g("g-zmax").addEventListener("change", function(e){
     // Clamp and WRITE THE CLAMPED VALUE BACK, rather than ignoring the entry
@@ -787,6 +1156,17 @@
     if(isFinite(v)){ S.m_archie = v; drawCurves(); drawDerived(); drawToml(); save(); } });
   g("g-p").addEventListener("input", function(e){ var v = parseFloat(e.target.value);
     if(isFinite(v)){ S.p_clay = v; drawCurves(); drawDerived(); drawToml(); save(); } });
+  // Only the TOML and the warning change: the page cannot draw the jitter, so
+  // nothing on the column or the curves moves. drawChecks carries the notice.
+  [["g-sdphi","sd_phi"],["g-sdclay","sd_clay"]].forEach(function(t){
+    g(t[0]).addEventListener("input", function(e){
+      var v = parseFloat(e.target.value);
+      if(isFinite(v) && v >= 0){
+        S[t[1]] = v;
+        syncScatterBtn(); drawCurves(); drawDerived(); drawChecks(); drawToml(); save();
+      }
+    });
+  });
 
   g("btn-add").addEventListener("click", function(){
     var i = sel < 0 ? S.units.length-1 : sel;
@@ -809,10 +1189,28 @@
     if(S.units[0]) S.units[0].top = 0;
     sel = Math.min(sel, S.units.length-1); render();
   });
+  g("btn-scatter").addEventListener("click", function(){
+    S.show_scatter = !scatterOn();
+    syncScatterBtn(); drawCurves(); drawDerived(); drawChecks(); save();
+  });
+  function syncScatterBtn(){
+    var b = g("btn-scatter"), live = sdPhi() > 0 || sdClay() > 0;
+    b.disabled = !live;
+    b.textContent = !live ? "no scatter set"
+                  : scatterOn() ? "hide scatter" : "show scatter";
+    b.title = !live
+      ? "Both deviations are 0, so the built column is exactly the one drawn "+
+        "here and there is no scatter to show."
+      : "Exact +/-1 sigma bounds from the log-normal jitter, not a drawn "+
+        "realisation: the build makes its own draw, with its own boundary "+
+        "widths, and this page cannot reproduce either.";
+  }
+  syncScatterBtn();
   g("btn-reset").addEventListener("click", function(){
-    S = defaultSection(); sel = 2;
+    S = defaultSection(); sel = 1;
     g("g-name").value = S.name; g("g-zmax").value = S.zmax;
     g("g-m").value = S.m_archie; g("g-p").value = S.p_clay;
+    g("g-sdphi").value = sdPhi(); g("g-sdclay").value = sdClay();
     render();
   });
   g("btn-copy").addEventListener("click", function(){
