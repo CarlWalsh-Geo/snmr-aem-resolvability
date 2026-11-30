@@ -14,7 +14,7 @@ common/   fieldconfig.jl      the control file, read once and validated
           stage_prelude.jl    what every stage does first (see below)
           smr_setup.jl        the SNMR trans-D settings, shared by the SNMR
                               stage and its report
-          aem_lib.jl  occam_udf.jl  rockphys.jl  transform.jl
+          aem_lib.jl  occam_udf.jl  rockphys.jl
           udf_smr.jl  prerun_data.jl  prerun_lib.jl
 prep/     prep_smr.jl         a GMR field delivery -> SNMR inputs
           prep_aem_xcite.jl   the nearest XCite sounding to each SMR site -> AEM inputs
@@ -237,7 +237,7 @@ is worth knowing if more is ported:
   now resolve from an optional `[paths] ek_root` and raise a message naming the
   cause if anything reaches for them.
 - `rockphys.jl` included a file outside the repository (now vendored as
-  `common/transform.jl`), and `MAT` was an undeclared dependency. A syntax check
+  `core/transform.jl`), and `MAT` was an undeclared dependency. A syntax check
   passed both; loading the files found them.
 - `export_udf_soundings.py` needs the 4.9 GB delivery and stays a provenance
   script.
