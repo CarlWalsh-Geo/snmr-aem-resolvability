@@ -4,7 +4,8 @@
 # Sources, both of which agree:
 #
 #   * the .des named by [paths] aem_system -- shipped as
-#     example/aem/system/UDF_AEM_Data.des, copied verbatim from the delivery
+#     $FIELD_DATA/aem/system/<stem>.des, verbatim from the delivery (the path
+#     comes from [paths] aem_system; no data is held in this repository)
 #   * AUS_10087_report.pdf, Tables 9 and 10 (gate times) and p.~19 (system)
 #
 # The gate windows and both waveforms are PARSED from the .des at load time, and

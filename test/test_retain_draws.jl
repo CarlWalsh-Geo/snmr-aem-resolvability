@@ -31,16 +31,38 @@ using Test, TOML
               joinpath(ROOT, "fieldrun", "config", "udf_example.toml"))
         isfile(c) && (cfgfile = c; break)
     end
+
+    """
+    A throwaway input tree satisfying [paths], so this test needs NO FIELD DATA.
+    load_config checks that sites/snmr_meta are files, snmr_dir/aem_sounds are
+    directories and aem_system*.des exists, and reads a Field_ID column out of
+    the site table -- nothing more. Everything here is empty or a header.
+    """
+    function stub_inputs(sites)
+        d = mktempdir()
+        mkpath(joinpath(d, "snmr")); mkpath(joinpath(d, "aem", "soundings"))
+        mkpath(joinpath(d, "aem", "system"))
+        open(io -> println(io, "Field_ID\n" * join(sites, "\n")),
+             joinpath(d, "sites.csv"), "w")
+        touch(joinpath(d, "snmr_metadata.csv"))
+        touch(joinpath(d, "aem", "system", "UDF_AEM_Data.des"))
+        d
+    end
+
     if !isfile(joinpath(cfgdir, "fieldconfig.jl")) || isempty(cfgfile)
         @warn "skipping: fieldconfig.jl or any field config absent"
     else
         include(joinpath(cfgdir, "fieldconfig.jl"))
         FC = getfield(Main, :FieldConfig)
+        sites = get(TOML.parsefile(cfgfile)["run"], "sites", String[])
+        stub = stub_inputs(sites)
 
         @testset "accepted, and the default keeps everything" begin
             # set or absent, the effective value must be 0 -- keep every draw
-            c = FC.load_config(cfgfile)
-            @test get(c["aem"], "retain_draws", 0) == 0
+            withenv("FIELD_DATA" => stub) do
+                c = FC.load_config(cfgfile)
+                @test get(c["aem"], "retain_draws", 0) == 0
+            end
         end
 
         @testset "bad values are refused" begin
@@ -49,7 +71,9 @@ using Test, TOML
                 base["aem"]["retain_draws"] = bad
                 tmp = tempname() * ".toml"
                 open(io -> TOML.print(io, base), tmp, "w")
-                @test_throws Exception FC.load_config(tmp)
+                withenv("FIELD_DATA" => stub) do
+                    @test_throws Exception FC.load_config(tmp)
+                end
                 rm(tmp, force = true)
             end
         end

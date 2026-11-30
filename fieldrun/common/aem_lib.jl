@@ -26,7 +26,8 @@ include(joinpath(@__DIR__, "occam_udf.jl")); using .OccamUDF
 const HERE = @__DIR__
 # From [paths] aem_sounds, not beside this file. The stages were written
 # in the directory that held the soundings; in the repository they are
-# shipped under fieldrun/example/aem/soundings and the control file says so.
+# supplied under $FIELD_DATA/aem/soundings and the control file says so
+# (see fieldrun/example/README.md; no data is held in this repository).
 const SND  = FieldConfig.cfgpath(FieldConfig.CFG[], "aem_sounds")
 # OUT comes from the prelude, which resolves [paths] outputs. Each stage and
 # aem_lib.jl used to define its own `joinpath(HERE, "outputs")`, and because

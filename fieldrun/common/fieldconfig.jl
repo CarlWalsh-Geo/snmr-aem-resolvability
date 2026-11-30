@@ -44,6 +44,27 @@ const REQUIRED = [
 const PATH_KEYS = ("sites", "snmr_meta", "snmr_dir", "aem_sounds", "aem_nav",
                    "aem_system", "outputs", "logs", "ek_root")
 
+# ${VAR} / $VAR in a [paths] entry, expanded from the environment.
+#
+# NO FIELD DATA IS IN THIS REPOSITORY. The input paths in a shipped control
+# file are placeholders -- ${FIELD_DATA}/... -- so the file states the shape of
+# the input set without carrying any of it, and a reader supplies their own
+# copy by setting one variable. An unset variable is an ERROR naming the
+# variable and the key: the earlier behaviour was to resolve the literal text
+# and then fail with "no site table at .../${FIELD_DATA}/sites.csv", which
+# reads like a missing file rather than a missing setting.
+const _ENVREF = r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)"
+
+"Expand \${VAR} / \$VAR in `p`; collects unset names into `missing_vars`."
+function expand_env(p::AbstractString, key::AbstractString, missing_vars)
+    replace(p, _ENVREF => function (m)
+        name = startswith(m, "\${") ? m[3:end-1] : m[2:end]
+        v = get(ENV, name, nothing)
+        v === nothing && (push!(missing_vars, (key, name)); return m)
+        v
+    end)
+end
+
 getin(d, ks) = foldl((a, k) -> a === nothing ? nothing : get(a, k, nothing), ks; init = d)
 
 # Every section and key the schema knows. A review found that an unknown
@@ -409,10 +430,19 @@ function load_config(tomlfile::AbstractString)
     check_values(c, tomlfile)
 
     # --- paths ------------------------------------------------------------
+    missing_vars = Tuple{String,String}[]
     for k in PATH_KEYS
         haskey(c["paths"], k) || continue
-        p = c["paths"][k]
+        p = expand_env(string(c["paths"][k]), k, missing_vars)
         c["paths"][k] = isabspath(p) ? normpath(p) : normpath(joinpath(HERE, p))
+    end
+    if !isempty(missing_vars)
+        error("$tomlfile: [paths] refers to environment variable(s) that are not set:\n  " *
+              join(["[paths] $k needs \$$v" for (k, v) in missing_vars], "\n  ") *
+              "\n\nThe input paths in a shipped control file are placeholders: this " *
+              "repository holds no field data.\nSet the variable to your own copy of " *
+              "the input set, e.g.\n  export FIELD_DATA=/path/to/field_archive/udf\n" *
+              "and see fieldrun/example/README.md for the files it must contain.")
     end
     for (k, what) in (("sites", "site table"), ("snmr_meta", "SNMR metadata"))
         isfile(c["paths"][k]) || error("[paths] $k: no $what at $(c["paths"][k])")
