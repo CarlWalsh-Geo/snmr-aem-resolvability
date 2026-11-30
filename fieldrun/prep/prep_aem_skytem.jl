@@ -67,11 +67,61 @@ function find_dfn(stem)
     joinpath(d, only(c))
 end
 
+# ---- UTM zone change (GRS80; Krüger series to n^4, Karney 2011: sub-mm here).
+# The UDF sheet gives each site in its NATIVE zone -- 12 of the 2023 sites
+# (UD09, UD35-UD47) are in zone 54 -- while the AEM delivery is all zone 55
+# (EPSG 7855). Sites are moved into the AEM's zone for the pairing only; the
+# metadata keeps the sheet's values. The GDA94/GDA2020 difference (~1.8 m) is
+# ignored, as it is against a 200 m pairing radius.
+const _A, _F = 6378137.0, 1 / 298.257222101
+const _N = _F / (2 - _F); const _E = sqrt(_F * (2 - _F))
+const _AR = _A / (1 + _N) * (1 + _N^2 / 4 + _N^4 / 64)
+const _AL = (_N/2 - 2/3*_N^2 + 5/16*_N^3 + 41/180*_N^4, 13/48*_N^2 - 3/5*_N^3 + 557/1440*_N^4,
+             61/240*_N^3 - 103/140*_N^4, 49561/161280*_N^4)
+const _BE = (_N/2 - 2/3*_N^2 + 37/96*_N^3 - 1/360*_N^4, 1/48*_N^2 + 1/15*_N^3 - 437/1440*_N^4,
+             17/480*_N^3 - 37/840*_N^4, 4397/161280*_N^4)
+const _DE = (2*_N - 2/3*_N^2 - 2*_N^3 + 116/45*_N^4, 7/3*_N^2 - 8/5*_N^3 - 227/45*_N^4,
+             56/15*_N^3 - 136/35*_N^4, 4279/630*_N^4)
+cm(z) = deg2rad(6z - 183)
+
+"Southern-hemisphere UTM (E, N) in zone z -> (lat, lon) radians."
+function utm_inv(E, N, z)
+    ξ = (N - 1e7) / (0.9996 * _AR); η = (E - 5e5) / (0.9996 * _AR)
+    ξp = ξ - sum(_BE[j] * sin(2j * ξ) * cosh(2j * η) for j in 1:4)
+    ηp = η - sum(_BE[j] * cos(2j * ξ) * sinh(2j * η) for j in 1:4)
+    χ = asin(sin(ξp) / cosh(ηp))
+    (χ + sum(_DE[j] * sin(2j * χ) for j in 1:4), cm(z) + atan(sinh(ηp), cos(ξp)))
+end
+
+"(lat, lon) radians -> southern-hemisphere UTM (E, N) in zone z."
+function utm_fwd(φ, λ, z)
+    dλ = λ - cm(z)
+    t = sinh(atanh(sin(φ)) - _E * atanh(_E * sin(φ)))
+    ξp = atan(t, cos(dλ)); ηp = atanh(sin(dλ) / sqrt(1 + t^2))
+    ξ = ξp + sum(_AL[j] * sin(2j * ξp) * cosh(2j * ηp) for j in 1:4)
+    η = ηp + sum(_AL[j] * cos(2j * ξp) * sinh(2j * ηp) for j in 1:4)
+    (5e5 + 0.9996 * _AR * η, 1e7 + 0.9996 * _AR * ξ)
+end
+
+rezone(E, N, zfrom, zto) = zfrom == zto ? (E, N) : utm_fwd(utm_inv(E, N, zfrom)..., zto)
+
+"The AEM's UTM zone, from the .dfn's Easting EPSGCODE (GDA2020 7849-7856, GDA94 28349-28356)."
+function dfn_zone(dfn)
+    for l in readlines(dfn)
+        m = match(r";Easting:.*EPSGCODE=(\d+)", l)
+        m === nothing && continue
+        c = parse(Int, m[1])
+        (7849 <= c <= 7856 || 28349 <= c <= 28356) || error("$dfn: Easting EPSG $c is not a GDA UTM zone")
+        return c % 100
+    end
+    error("$dfn: no EPSGCODE on the Easting field")
+end
+
 function read_sites(meta, want)
     raw, hdr = readdlm(meta, ',', String; header = true)
     ci = Dict(strip(h) => i for (i, h) in enumerate(vec(hdr)))
     S = [(id = raw[i, ci["Field_ID"]], e = parse(Float64, raw[i, ci["easting"]]),
-          n = parse(Float64, raw[i, ci["northing"]]), zone = raw[i, ci["zone"]])
+          n = parse(Float64, raw[i, ci["northing"]]), zone = parse(Int, raw[i, ci["zone"]]))
          for i in axes(raw, 1)]
     want === nothing ? S : filter(s -> s.id in want, S)
 end
@@ -97,7 +147,12 @@ function main(args)
     want = haskey(A, "sites") ? String.(split(A["sites"], ',')) : nothing
     sites = read_sites(resolve(P["snmr_meta"]), want)
     isempty(sites) && error("no sites selected")
-    length(unique(s.zone for s in sites)) == 1 || error("SMR sites span UTM zones; the AEM is one zone")
+    zA = dfn_zone(find_dfn(stem))
+    moved = filter(s -> s.zone != zA, sites)
+    sites = [s.zone == zA ? s : (r = rezone(s.e, s.n, s.zone, zA); (id = s.id, e = r[1], n = r[2], zone = zA))
+             for s in sites]
+    isempty(moved) || println("$(length(moved)) site(s) moved from zone(s) $(join(unique(s.zone for s in moved), ",")) ",
+                              "to the AEM's zone $zA: ", join(getfield.(moved, :id), ", "))
     @printf("%d site(s); %s: %d fields, LM_Z at %d (%d gates), HM_Z at %d (%d); max sep %.0f m, max tilt %.0f deg\n",
             length(sites), basename(find_dfn(stem)), ncol, l0, nl, h0, nh, maxsep, maxtilt)
 
@@ -156,7 +211,7 @@ function main(args)
         push!(mrows, join([s.id, "$(s.id).csv", fs[iL], fs[iF], string(rec), fs[iH], fs[iG],
                            fs[iE], fs[iN], @sprintf("%.1f", d), fs[iPLM], string(nl), string(nh),
                            "none", "NaN", "NaN", @sprintf("%.2f", tilt), fs[iFl], fs[iD], basename(f)], ","))
-        push!(srows, join([s.id, s.e, s.n, s.zone, @sprintf("%.1f", d), fs[iL], fs[iF], fs[iH],
+        push!(srows, join([s.id, @sprintf("%.2f", s.e), @sprintf("%.2f", s.n), s.zone, @sprintf("%.1f", d), fs[iL], fs[iF], fs[iH],
                            string(rec), fs[iPLM], basename(f)], ","))
         @printf("    used: line %s fiducial %s, %.1f m, frame height %s m, tilt %.1f deg, PLM %s, record %d\n",
                 fs[iL], fs[iF], d, fs[iH], tilt, fs[iPLM], rec)
@@ -169,6 +224,8 @@ function main(args)
     end
     sf = resolve(P["sites"]); mkpath(dirname(sf))
     open(sf, "w") do io
+        # easting/northing/zone here are in the AEM's zone (the sheet's native
+        # values stay in snmr_metadata.csv)
         println(io, "Field_ID,easting,northing,zone,aem_sep_m,aem_line,aem_fiducial,aem_frame_height,aem_rec,aem_powerline_monitor,aem_source")
         foreach(r -> println(io, r), srows)
     end
