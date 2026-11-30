@@ -86,6 +86,14 @@ max_sep_m    = 200.0        # reject a site whose nearest sounding is further
 # interpretation at about 90 m. These values match src/prerun_config.jl exactly,
 # which is what puts the East Kimberley, Upper Darling and synthetic posteriors
 # on one grid so the three can be compared without an apples-to-oranges caveat.
+
+# How many post-burn-in trans-D draws go into sigma_draws. 0 keeps every one,
+# which is the default and what this run wants. The old hardcoded 200 kept 10%
+# of UD42's draws and 3% of UD21's for no reason -- the percentile bands are
+# computed before the thinning, and the per-draw kernel path uses only
+# [kernel] n_draws of them.
+retain_draws = 0
+
 [grid]
 nz         = 60
 zstart     = 1.0

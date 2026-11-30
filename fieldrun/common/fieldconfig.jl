@@ -68,7 +68,16 @@ const KNOWN = Dict(
                       # the system switch (absent = "skytem"), and what a
                       # single-moment central-loop system (XCite) needs
                       "system", "gates", "halt_noise_pv", "max_tilt_deg",
-                      "rho_bounds_log10", "use_ml"],
+                      "rho_bounds_log10", "use_ml",
+                      # how many post-burn-in trans-D draws are kept in
+                      # sigma_draws. 0 (the default) keeps every one. This was
+                      # a hardcoded 200 in run_aem_transd.jl, which discarded
+                      # 90% of UD42's 2,002 draws and 97% of UD21's 6,002 for
+                      # no stated reason: the percentile bands are computed
+                      # before the thinning, and the three per-draw kernel
+                      # consumers index mod1(ens, nk), so only [kernel] n_draws
+                      # of them are ever used as a kernel.
+                      "retain_draws"],
     "grid"        => ["nz", "zstart", "dz", "extendfrac"],
     # nensembles is deliberately absent: it duplicated [kernel] n_draws,
     # which is what run_smr_transd.jl reads. A config still carrying that
@@ -147,7 +156,8 @@ function check_values(c::Dict, path)
               ("mcmc","nsamples_aem"), ("mcmc","nsamples_snmr"),
               ("mcmc","save_freq"),
               ("mcmc","seed_base"), ("mcmc","nmin"), ("mcmc","nmax"),
-              ("kernel","n_draws"), ("snmr","min_pulse_moments"),
+              ("kernel","n_draws"), ("aem","retain_draws"),
+              ("snmr","min_pulse_moments"),
               ("convergence","min_ess"))
     reals  = (("run","minfree_gb"),
               ("grid","dz"), ("grid","zstart"), ("grid","extendfrac"), ("mcmc","tmax"),
@@ -220,6 +230,10 @@ function check_values(c::Dict, path)
     for (sec, k) in (("aem","nominal_unc"), ("detect","theta"), ("detect","doi_widthfrac"))
         haskey(c, sec) && frac(sec, k)
     end
+    # NOT in the `pos` list: 0 is the meaningful default and means "keep every
+    # draw". A negative would silently become `collect(1:n)` in the stage.
+    haskey(c, "aem") && haskey(c["aem"], "retain_draws") && chk(c["aem"]["retain_draws"] >= 0,
+        "[aem] retain_draws must be >= 0 (0 keeps every draw), got $(c["aem"]["retain_draws"])")
     # burn-in of zero is meaningful; burning everything is not.
     haskey(c["mcmc"], "burninfrac") && chk(0 <= c["mcmc"]["burninfrac"] < 1,
         "[mcmc] burninfrac must be in [0,1), got $(c["mcmc"]["burninfrac"])")

@@ -110,7 +110,9 @@ end
             ("Stage 0 roundtrip", "test_stage0_roundtrip.jl", String[]),
             ("gate solver",       "test_gate_solver.jl",      ["data/truth_murray3.jld2"]),
             ("conductance constraint", "test_cond_constraint.jl", ["data/truth_murray3.jld2"]),
-            ("Stage 3 integral",  "test_stage3_integral.jl",  String[]))
+            ("Stage 3 integral",  "test_stage3_integral.jl",  String[]),
+            ("aem retain_draws",  "test_retain_draws.jl",
+             ["fieldrun/common/fieldconfig.jl"]))
         f = joinpath(@__DIR__, script)
         missing_inputs = [n for n in needs if !isfile(joinpath(ROOT, n))]
         if !isfile(f)
