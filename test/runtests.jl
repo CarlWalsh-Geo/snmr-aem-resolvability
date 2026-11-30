@@ -20,6 +20,7 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 # Absolute, and captured here: synthetics/test/runtests.jl defines its OWN ROOT
 # (as synthetics/), which clobbers this one, so a later joinpath(ROOT, ...)
 # resolved to synthetics/fieldrun/... and the include failed.
+include(joinpath(@__DIR__, "truthpath.jl"))
 const FIELDRUN_DIR = joinpath(ROOT, "fieldrun")
 const FIELDCONFIG_TEST = let f = joinpath(FIELDRUN_DIR, "test", "test_fieldconfig.jl")
     isfile(f) ? f : ""
@@ -128,19 +129,66 @@ end
     # do not, and the directory check hid the difference.
     for (name, script, needs) in (
             ("Stage 0 roundtrip", "test_stage0_roundtrip.jl", String[]),
-            ("gate solver",       "test_gate_solver.jl",      ["data/truth_murray3.jld2"]),
-            ("conductance constraint", "test_cond_constraint.jl", ["data/truth_murray3.jld2"]),
+            # gate solver and conductance constraint are NOT here: they end with
+            # exit(), so `include`ing them kills this process. See SUBPROCESS
+            # below.
             ("Stage 3 integral",  "test_stage3_integral.jl",  String[]),
             ("aem retain_draws",  "test_retain_draws.jl",
              ["fieldrun/common/fieldconfig.jl"]))
         f = joinpath(@__DIR__, script)
-        missing_inputs = [n for n in needs if !isfile(joinpath(ROOT, n))]
+        # A bare *.jld2 name goes through the resolver; anything with a
+        # separator is a literal path relative to the repository root.
+        resolve(n) = (occursin('/', n) || occursin('\\', n)) ?
+                     (isfile(joinpath(ROOT, n)) ? joinpath(ROOT, n) : "") :
+                     truth_path(n)
+        missing_inputs = [n for n in needs if isempty(resolve(n))]
         if !isfile(f)
             @printf("  SKIPPED %-26s script not present\n", name)
         elseif !isempty(missing_inputs)
             @printf("  SKIPPED %-26s needs %s\n", name, join(missing_inputs, ", "))
         else
             @testset "$name" begin; include(f); end
+        end
+    end
+
+    # ---- SUBPROCESS, because these two END WITH exit() -------------------
+    #
+    # test_gate_solver.jl and test_cond_constraint.jl are standalone scripts
+    # that finish with `exit(all(...) ? 0 : 1)`. Included here, a PASS calls
+    # exit(0) and takes this whole process with it: the suite stops at that
+    # point, reports success, and every test registered after it never runs.
+    # That is precisely "exit code 0 is not evidence" -- and it is how they
+    # behaved for one run after their inputs were made resolvable, truncating
+    # the suite at 24 checks with no Test Summary printed at all.
+    #
+    # They are not rewritten, because exiting with a status is correct for a
+    # script meant to be run directly and documented that way. They are run as
+    # what they are, and the exit status is the assertion.
+    #
+    # OPT-IN, because they are slow: the gate solver alone loops four columns
+    # (3, 2, 3S, 2S) through full Occam solves and takes tens of minutes, which
+    # does not belong in a suite whose remaining 200-odd assertions finish in
+    # ninety seconds. RUN_SLOW_TESTS=1 turns them on.
+    @testset "standalone solver scripts" begin
+        slow = get(ENV, "RUN_SLOW_TESTS", "") in ("1", "true", "yes")
+        for (name, script, need) in
+                (("gate solver",            "test_gate_solver.jl",    "truth_murray3.jld2"),
+                 ("conductance constraint", "test_cond_constraint.jl", "truth_murray3.jld2"))
+            f = joinpath(@__DIR__, script)
+            if !isfile(f)
+                @printf("  SKIPPED %-26s script not present\n", name)
+            elseif isempty(truth_path(need))
+                @printf("  SKIPPED %-26s needs %s; looked in:\n", name, need)
+                for c in truth_searched(need); @printf("      %s\n", c); end
+            elseif !slow
+                @printf("  SKIPPED %-26s slow (tens of minutes); RUN_SLOW_TESTS=1 to run\n", name)
+            else
+                @printf("  running %-26s as a subprocess (it calls exit())\n", name); flush(stdout)
+                t0 = time()
+                ok = success(run(ignorestatus(`$(Base.julia_cmd()) --project=$(ROOT) $f`)))
+                @printf("  %-26s %s in %.0f s\n", name, ok ? "PASSED" : "FAILED", time() - t0)
+                @test ok
+            end
         end
     end
 end
