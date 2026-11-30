@@ -24,14 +24,20 @@
 #   julia --project=. synthetics/run_conditions.jl --tier typical --conds C1,C2
 #   julia --project=. synthetics/run_conditions.jl --conds C4 --shard 1/3
 
-using Distributed, Printf
+using Distributed, Printf, Dates
 
 const ARG = Dict{String,String}()
 # Valueless flags, listed so the pair-wise loop below does not eat the token
 # AFTER them. `--force --tier typical` would otherwise store force="--tier" and
 # then skip "typical", silently running the default tier -- the same shape of
 # defect as everything else in this file's history.
-const FLAGS = ("--force",)
+# EVERY bare flag must be listed here. One that is not falls through to the
+# "--key value" branch, and if it is the LAST argument that branch's
+# `i < length(ARGS)` guard is false, so it is skipped WITHOUT A WORD. On
+# 22 Nov 2026 `--truekernel` sat last on two pipeline commands and was
+# dropped: both control runs came back as duplicate pooled runs, 36 minutes
+# of compute, and only the run folder's name gave it away.
+const FLAGS = ("--force", "--truekernel")
 let i = 1
     while i <= length(ARGS)
         if ARGS[i] in FLAGS
@@ -47,10 +53,28 @@ end
 # after rebuilding Stage 1, or after changing the tier or the sample count,
 # quietly kept the old posterior and every downstream number derived from it.
 const FORCE = haskey(ARG, "force")
+# --truekernel inverts the SAME data with the inversion kernel built on the TRUE
+# conductivity, which tools/smr_data.jl stores in the data file as sigma_gen.
+# It is the CONTROL: the data are generated on the truth, so with --truekernel
+# the generating and inversion kernels coincide and whatever the inversion then
+# loses is noise and non-uniqueness, not kernel error. Comparing it against the
+# --pool run separates the two. Required from 18 Nov; nothing downstream reads
+# the control, and it writes its own output name so it cannot be mistaken for one.
+const TRUEKERNEL = haskey(ARG, "truekernel")
 const TIER   = get(ARG, "tier", "typical")
 # --tag 2 switches to the two-aquifer column and its Occam-derived SMR data,
 # and writes cond_<C>_<tier>2.jld2 so the two experiments never collide.
-const TAG    = get(ARG, "tag", "")
+# --tag is REQUIRED. The run directory is named from it, so a launch without
+# one wrote to data/stage2/x_<kind>_<stamp>; six such folders accumulated
+# before anyone noticed, each an early death with no way to tell which column
+# it belonged to. Ruled 21 Nov 2026.
+const TAG    = let t = get(ARG, "tag", "")
+    isempty(t) && error("""
+        --tag is required: the Stage 2 run directory is named from it.
+        Without it the run lands in data/stage2/x_<kind>_<stamp> and cannot be
+        traced to a column. Pass --tag <COLUMN>T, e.g. --tag 2Pv2T.""")
+    t
+end
 # The "T" suffix selects the trans-D SMR data and output, but the TRUTH column
 # is the same two-aquifer one either way — truth_murray2.jld2, not 2T.
 const TTAG   = replace(TAG, "T" => "")
@@ -62,7 +86,16 @@ const TTAG   = replace(TAG, "T" => "")
 const LABEL  = get(ARG, "label", "")
 const CONDS  = split(get(ARG, "conds", "C1,C2"), ",")
 const NSAMP  = parse(Int, get(ARG, "nsamples", "100001"))
-const NENS   = 4
+# EIGHT ensembles from 18 Nov, confirmed by Neil. The chains are not seeded in
+# practice -- Random.seed! inside remotecall_fetch is inert, HiQGA issuing a
+# fresh remote call per MCMC step and Julia's RNG being task-local -- so a
+# re-run is four MORE independent ensembles rather than a reproduction of the
+# first four. Eight in one run is the same information with one provenance
+# record instead of two. Stage 1 stays at four.
+const NENS   = parse(Int, get(ARG, "nens", "8"))
+# Per-ensemble seed base, from SMR_SEED or the historical default. Ensemble e
+# uses SEED_BASE + e, and each of its workers SEED_BASE + e + worker id.
+const SEED_BASE = haskey(ENV, "SMR_SEED") ? parse(Int, ENV["SMR_SEED"]) : 20261101
 const NCHAIN = 4          # PT chains per ensemble
 # §2 saves 30 AEM draws; C4 uses the first NDRAWS of them. Cut to 10 on
 # 2026-10-12 at the user's direction to halve the wall clock. This is the outer
@@ -82,11 +115,38 @@ using Statistics, Random, JLD2, LinearAlgebra
 const HERE = @__DIR__
 const ROOT = normpath(joinpath(HERE, ".."))
 const OUT  = joinpath(HERE, "..", "data")
-const RUN  = joinpath(OUT, "smr_runs"); mkpath(RUN)
+# EVERY RUN WRITES TO ITS OWN FOLDER: column, kernel type, timestamp. Two
+# full-length results were lost to name collisions on 18 Nov -- the control's
+# chain files over the pooled run's, then the pooled re-run's posterior over the
+# original's -- because the output name was a function of the column alone and
+# --force was passed to get past the provenance guard. A fresh folder per run
+# removes the collision class, so --force is no longer needed and must not be
+# passed over a full-length result.
+const STAMP  = Dates.format(Dates.now(), "yyyymmdd-HHMMSS")
+# KIND names the run folder, so a supplied-conductivity run must not be
+# filed as "pooled" -- two kernels would then differ only by --label, and a
+# folder called pooled would hold a kernel that never pooled anything.
+const KIND   = haskey(ARG, "truekernel") ? "truekernel" :
+               haskey(ARG, "sigmafile")  ? "sigmafile"  : "pooled"
+# The PATH is a constant; the DIRECTORY is made in main(). Creating it here
+# meant merely LOADING this file left a run folder behind, which is how four
+# empty loadtest_pooled_* folders appeared once the load test started passing
+# --tag (22 Nov 2026), and six x_pooled_* ones before that.
+# LABEL goes in the folder name. It already carries its own leading
+# underscore, and it is "" unless --label is given, so a run without one is
+# named exactly as before. Without this a spliced-kernel run -- which reaches
+# the default kernel path through --label -- lands in a folder called
+# <tag>_pooled_<stamp>, indistinguishable from a genuine pooled run.
+const RUNDIR = joinpath(OUT, "stage2", "$(TAG)_$(KIND)$(LABEL)_$(STAMP)")
+const RUN    = joinpath(RUNDIR, "chains")   # made in main(), not at load
 # Vendored into src/. This include used to point at ../ek_prerun/, which is
 # outside the repository and was never shipped, so Stage 2 -- and therefore
 # every stage after it -- could not start from a clone at all.
 include(joinpath(ROOT, "src", "prerun_config.jl")); const CFG = PrerunConfig
+# make_aem_opt, needed to re-assemble Stage 1 draws when pooling several
+# folders. GADI_SRC is what aem_setup.jl expects; Stage 1 sets the same.
+const GADI_SRC = joinpath(ROOT, "src")
+include(joinpath(ROOT, "src", "aem_setup.jl"))
 
 const FB_LINEAR = [0.001 0.45]
 const FB_LOG    = [log10(0.001) log10(0.45)]
@@ -120,7 +180,16 @@ function run_ensemble(tag, e, V, σ̂, F, islog, zbnd, pids)
     local samples, secs
     try
         clear_tag(pwd(), prefix)
-        Random.seed!(hash((tag, e)) % 10^8)
+        # Seed PER ENSEMBLE from config or the command line, and seed every
+        # worker from seed + its id. Previously this was hash((tag, e)), which
+        # was deterministic but not settable, so a run could not be repeated
+        # with a stated seed. SEED_BASE + e keeps ensembles independent.
+        let sd = SEED_BASE + e
+            Random.seed!(sd)
+            @sync for p in workers()
+                @async remotecall_fetch(() -> (Random.seed!(sd + myid()); nothing), p)
+            end
+        end
         S = SMRPInversion.newSMRSoundingHierarchical(V, zeros(length(V)), F;
                 σ̂_V0 = σ̂, s_prior_center = CFG.S_PRIOR_CENTER,
                 s_prior_logwidth = CFG.S_PRIOR_TAU, s_init = CFG.S_INIT,
@@ -164,6 +233,48 @@ function kernel_for(σ_aem, z_aem, zsmr, R, ϕ, Be)
 end
 
 """
+Per-cell median of the post-burn-in T=1 draws POOLED across several Stage 1
+folders.
+
+aem_posterior.jld2 keeps only 30 subsampled draws, so the full set has to be
+re-assembled from each folder's chain files. Pooling ONE folder reproduces that
+folder's sigma50 exactly, because Stage 1 computes sigma50 as the same quantile
+over the same draws with the same burn-in fraction -- which is the test.
+
+burninfrac is 0.5 to match tools/aem_HYP.jl's own assembleTat1 call literally;
+CFG.BURNINFRAC is the same value, but matching the call is what guarantees the
+reproduction is exact.
+"""
+function pooled_sigma(folders)
+    mats = Matrix{Float64}[]; zall = nothing; perfolder = Int[]
+    for d in folders
+        isdir(d) || error("pool folder not found: $d")
+        S = load(joinpath(d, "aem_setup.jld2"))
+        znall = S["znall_aem"]
+        zall === nothing && (zall = collect(Float64, S["zall_aem"]))
+        opt = make_aem_opt(znall, "hypsynth_aem_"; nmax = get(S, "nmax_k", 40))
+        opt.xall[:] .= znall
+        old = pwd(); cd(d)
+        F = try
+            transD_GP.assembleTat1(opt, :fstar; temperaturenum = 1, burninfrac = 0.5)
+        finally
+            cd(old)
+        end
+        m = 10 .^ (-hcat([f[:] for f in F]...))      # S/m per AEM cell
+        push!(mats, m); push!(perfolder, size(m, 2))
+        @printf("    pooled %-28s %d T=1 draws\n", basename(d), size(m, 2))
+    end
+    σ = hcat(mats...)
+    ([quantile(view(σ, i, :), 0.50) for i in axes(σ, 1)], zall, size(σ, 2), perfolder)
+end
+
+# Moved back next to inputsig on 18 Nov. The pooled_sigma docstring added
+# in a39a3e9 was inserted BETWEEN this docstring and the function it
+# documents, leaving one docstring documenting another. That parses but
+# fails at load with "cannot document the following expression", so Stage 2
+# could not run at all. It went unnoticed because m4_run.sh skips Stage 2
+# and the pooling test exercises pooled_sigma without loading this file.
+"""
 Everything upstream whose change would change this condition's posterior,
 collapsed to one UInt64 and stored in the output as `input_sig`. It is what
 lets a re-run tell "already done" apart from "done from something else",
@@ -176,11 +287,12 @@ pins Julia 1.12, and a version change surfaces as a mismatch, which errors with
 instructions rather than silently reusing the file.
 """
 inputsig(cond, islog, V, σ̂, σref, zA, zsmr, R, ϕ, Be, qgrid, kernelfile, draws) =
-    hash((cond, TIER, TAG, LABEL, islog, NSAMP, NENS, NCHAIN,
+    hash((cond, TIER, TAG, LABEL, islog, NSAMP, NENS, NCHAIN, TRUEKERNEL,
           cond == "C4" ? NDRAWS : 0, basename(kernelfile),
           V, σ̂, σref, zA, zsmr, R, ϕ, Be, qgrid, draws))
 
 function main()
+    mkpath(RUN)          # the run folder exists only once a run actually starts
     T = load(joinpath(OUT, "truth_murray$(TTAG).jld2"))
     dpath = joinpath(OUT, "smr_data_murray$(TAG).jld2")
     isfile(dpath) || error("""
@@ -207,27 +319,100 @@ function main()
                  endswith(TAG, "T") ? joinpath(OUT, "aem$(TTAG)$(LABEL)", "aem_posterior.jld2") :
                  TTAG == "2" ? joinpath(OUT, "aem_occam.jld2") :
                                joinpath(OUT, "aem_occam$(TTAG).jld2")
-    isfile(kernelfile) || error("""
+    # --pool supersedes this single folder entirely, so the file need not exist.
+    # Added with --pool and missed: the check stayed unconditional, so pooling
+    # four m4 ensembles failed on the absence of an unlabelled data/aem<TAG>/
+    # that nothing was going to read. Caught by the launcher's smoke, 18 Nov.
+    POOLED = haskey(ARG, "pool") && !isempty(ARG["pool"])
+    # --sigmafile builds the kernel on a conductivity profile GIVEN to the
+    # stage, in a JLD2 holding `z` and `sigma`. It exists so a model the gate
+    # proved admissible can be used as the kernel conductivity: that asks what
+    # the SNMR water content would have been had the ground been the end of the
+    # admissible range rather than its middle. It is a third alternative to
+    # --pool and --truekernel, not a modifier of either.
+    SIGFILE = get(ARG, "sigmafile", "")
+    USESIG = !isempty(SIGFILE)
+    count((POOLED, TRUEKERNEL, USESIG)) <= 1 || error(
+        "--pool, --truekernel and --sigmafile are alternatives: one builds the " *
+        "inversion kernel from the pooled Stage 1 median, one from the true " *
+        "conductivity, one from a conductivity you supply. Pass one.")
+    !USESIG || isfile(SIGFILE) || error("--sigmafile: no such file, $SIGFILE")
+    POOLED || TRUEKERNEL || USESIG || isfile(kernelfile) || error("""
     kernel source not found: $kernelfile
 
       If Stage 1 was run with a label, pass the same one:  --label <L>
       aem_HYP.jl's 4th argument writes data/aem<TAG><LABEL>/, and this stage
       has to look in the same place.
+
+      Or pass --pool <dir1>,<dir2>,... to build the kernel from the median of
+      several Stage 1 folders' pooled draws, in which case this file is not read.
     """)
-    A = load(kernelfile)
+    A = (POOLED || TRUEKERNEL || USESIG) ? nothing : load(kernelfile)
+    # C4 rebuilds the kernel per AEM draw and reads A["σ_draws"] from the single
+    # folder, so it cannot run pooled. Fail here rather than on `nothing`.
+    !(POOLED && "C4" in CONDS) || error(
+        "--pool cannot be combined with condition C4: C4 needs the per-draw " *
+        "sigma of ONE Stage 1 folder, which pooling discards.")
     global QGRID = D["qgrid"]
 
     zsmr = D["zsmr"]; R = D["R"]; Be = D["Be"]; ϕ = deg2rad(D["inc_deg"])
     V  = TIER == "poor" ? D["poor_V"] : D["typical_V"]
     σ̂  = TIER == "poor" ? D["poor_σ̂"] : D["typical_σ̂"]
-    zA = A["zall_aem"]; keep = findall(z -> z > 0, zA); zA = zA[keep]
-    σref = haskey(A, "σ50") ? A["σ50"][keep] : A["σ_occam"][keep]
-    @printf("SMR kernel built from %s  (σ %.4f–%.4f S/m)\n",
-            basename(dirname(kernelfile)) == "outputs" || isempty(basename(dirname(kernelfile))) ?
-            basename(kernelfile) : joinpath(basename(dirname(kernelfile)), basename(kernelfile)),
-            extrema(σref)...)
+    # --pool takes a comma-separated list of Stage 1 folders; the kernel is then
+    # the median of the POOLED post-burn-in T=1 draws. Without it, behaviour is
+    # exactly as before: the single folder's own sigma50.
+    POOL = POOLED ?
+           [isabspath(x) ? x : joinpath(OUT, x) for x in split(ARG["pool"], ",")] :
+           String[]
+    local zA, σref
+    global POOLED_N = -1
+    if USESIG
+        S = load(SIGFILE)
+        for k in ("z","sigma")
+            haskey(S, k) || error("--sigmafile $SIGFILE has no `$k`")
+        end
+        zs = collect(Float64, S["z"]); ss = collect(Float64, S["sigma"])
+        length(zs) == length(ss) || error(
+            "--sigmafile $SIGFILE: z has $(length(zs)) entries, sigma $(length(ss))")
+        all(isfinite, ss) && all(>(0), ss) || error(
+            "--sigmafile $SIGFILE: sigma must be finite and positive")
+        keep = findall(z -> z > 0, zs); zA = zs[keep]; σref = ss[keep]
+        @printf("  SUPPLIED kernel conductivity from %s%s\n", basename(SIGFILE),
+                haskey(S,"provenance") ? "  [$(S["provenance"])]" : "")
+    elseif TRUEKERNEL
+        haskey(D, "sigma_gen") || error("""
+            --truekernel needs sigma_gen in $(basename(dpath)), and it is absent.
+            That file predates the 18 Nov fix (tag snmr-data-truth-20261118).
+            Regenerate it: julia --project=. tools/smr_data.jl --tag $(TTAG)""")
+        zt = collect(Float64, D["z_gen"]); st = collect(Float64, D["sigma_gen"])
+        keep = findall(z -> z > 0, zt); zA = zt[keep]; σref = st[keep]
+        @printf("  CONTROL: inversion kernel on the TRUE conductivity (sigma_gen)\n")
+    elseif isempty(POOL)
+        zA = A["zall_aem"]; keep = findall(z -> z > 0, zA); zA = zA[keep]
+        σref = haskey(A, "σ50") ? A["σ50"][keep] : A["σ_occam"][keep]
+    else
+        @printf("  POOLING %d Stage 1 folders for the kernel\n", length(POOL))
+        σp, zp, ntot, perf = pooled_sigma(POOL)
+        keep = findall(z -> z > 0, zp); zA = zp[keep]; σref = σp[keep]
+        global POOLED_N = ntot
+        @printf("  pooled %d draws across %d folders (%s)\n",
+                ntot, length(POOL), join(perf, "+"))
+    end
+    # Name what the kernel was ACTUALLY built from. When pooling, kernelfile is
+    # never read, and printing it said the kernel came from a single folder that
+    # had not been opened.
+    kernelsrc = USESIG ?
+        @sprintf("a SUPPLIED conductivity, %s", basename(SIGFILE)) :
+        TRUEKERNEL ? "the TRUE conductivity (sigma_gen)" :
+        POOLED ?
+        @sprintf("the pooled median of %d folders (%s)", length(POOL),
+                 join(basename.(POOL), ", ")) :
+        (basename(dirname(kernelfile)) == "outputs" || isempty(basename(dirname(kernelfile))) ?
+         basename(kernelfile) : joinpath(basename(dirname(kernelfile)), basename(kernelfile)))
+    @printf("SMR kernel built from %s  (σ %.4f–%.4f S/m)\n", kernelsrc, extrema(σref)...)
 
     pids = workers()
+    @printf("RUN FOLDER: %s\n", RUNDIR)
     @printf("run_conditions — tier %s, conds %s, %d samples × %d chains × %d ensembles\n",
             TIER, join(CONDS, ","), NSAMP, NCHAIN, NENS)
     @printf("workers %s; σ̂ median %.2f nV\n\n", string(pids), 1e9*median(σ̂))
@@ -236,7 +421,7 @@ function main()
 
     todo = [c for (i, c) in enumerate(CONDS) if c == "C4" || mod(i - 1, NSHARD) == SHARD - 1]
     for cond in todo
-        f = joinpath(OUT, "cond_$(cond)_$(TIER)$(TAG).jld2")
+        f = joinpath(RUNDIR, "cond_$(cond)_$(TIER)$(TAG)$(TRUEKERNEL ? "_truekernel" : "").jld2")
         cond == "C4" && (f = joinpath(OUT, "cond_C4_$(TIER)_shard$(SHARD).jld2"))
         sig = inputsig(cond, cond == "C2", V, σ̂, σref, zA, zsmr, R, ϕ, Be,
                        QGRID, kernelfile,
@@ -294,10 +479,37 @@ function main()
             # directory, so two tags running at once overwrote each other's
             # chains. Harmless sequentially, fatal for a batch.
             @printf("── %s  prior=%s  kernel=AEM p50\n", cond, islog ? "log (corrected)" : "uniform")
-            ens, _ = run_condition("$(cond)_$(TIER)$(TAG)", V, σ̂, F50, islog, zsmr, pids)
+            # TRUEKERNEL belongs in the chain-file prefix for exactly the reason TAG
+            # does, noted above: without it the control run wrote its points_,
+            # models_, misfits_ and values_nuisance_ files over the pooled run's, and
+            # the pooled run's nuisance history -- the only place the inferred noise
+            # factor s lives -- was lost. Found 18 Nov, when s came out identical for
+            # the pooled and control runs of the same column.
+            ens, _ = run_condition("$(cond)_$(TIER)$(TAG)$(TRUEKERNEL ? "_truekernel" : "")",
+                                   V, σ̂, F50, islog, zsmr, pids)
             jldsave(f; ens = ens, cond = cond, tier = TIER, islog = islog,
-                    kernel = basename(kernelfile),
-                    nsamples = NSAMP, zsmr = zsmr, input_sig = sig)
+                    # kernelsrc already names every case; the old ternary fell
+                    # back to basename(kernelfile) for anything not pooled or
+                    # true-kernel, so a --sigmafile run recorded "aem_posterior.
+                    # jld2" -- a file it never opened. sigma_kernel_used proved
+                    # the supplied conductivity WAS used, so the numbers stand;
+                    # only the provenance string was wrong.
+                    kernel = kernelsrc,
+                    truekernel = TRUEKERNEL,
+                    # The conductivity the INVERSION kernel was built on, and its
+                    # grid. Stored 18 Nov: without it, anything that wants to
+                    # forward a model through the same kernel afterwards has to
+                    # re-derive the pooled median by re-assembling every chain,
+                    # and the kernel error between the data (true sigma) and the
+                    # inversion (pooled median) cannot be measured at all.
+                    sigma_kernel_used = collect(Float64, σref),
+                    z_kernel_used = collect(Float64, zA),
+                    nsamples = NSAMP, zsmr = zsmr, input_sig = sig,
+                    pooled_folders = isempty(POOL) ? [kernelfile] : POOL,
+                    pooled_ndraws = isempty(POOL) ? -1 : POOLED_N,
+                    rundir = RUNDIR, stamp = STAMP, nens = NENS,
+                    seed_base = SEED_BASE,
+                    seeds_ensemble = [SEED_BASE + e for e in 1:NENS])
         elseif cond == "C4" && TAG == "2"
             @warn "C4 needs AEM posterior draws; the Occam run has none. Skipping."
             continue
