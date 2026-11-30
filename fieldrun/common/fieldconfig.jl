@@ -89,7 +89,7 @@ const KNOWN = Dict(
                       # the system switch (absent = "skytem"), and what a
                       # single-moment central-loop system (XCite) needs
                       "system", "gates", "halt_noise_pv", "max_tilt_deg",
-                      "rho_bounds_log10", "use_ml",
+                      "rho_bounds_log10", "use_ml", "noise_calibration",
                       # how many post-burn-in trans-D draws are kept in
                       # sigma_draws. 0 (the default) keeps every one. This was
                       # a hardcoded 200 in run_aem_transd.jl, which discarded
@@ -118,7 +118,7 @@ const KNOWN = Dict(
     "kernel"      => ["n_draws"],
     "occam"       => ["regtype", "w0", "lam2_log10", "beta2", "uncertainty"],
     "detect"      => ["theta", "min_thick_m", "occam_chi2_max", "doi_widthfrac",
-                      "doi_widthfrac_alt", "metric"],
+                      "doi_widthfrac_alt", "metric", "detectability"],
     "gate"        => ["thresholds_mgL"],
     "convergence" => ["rhat", "min_ess", "splithalf_dw", "splithalf_max",
                       "trend_sigma", "depths_m"],
@@ -208,8 +208,8 @@ function check_values(c::Dict, path)
     # Strings, before anything calls strip() on them: `name = 5` gave a raw
     # MethodError from strip(::Int64), and list elements gave
     # MethodError: isless(::Int64, ::String) from the ordering checks.
-    for (sec, k) in (("run","name"), ("run","mode"), ("snmr","loop_shape"), ("aem","system"),
-                     ("detect","metric"), ("occam","regtype"), ("occam","uncertainty"),
+    for (sec, k) in (("run","name"), ("run","mode"), ("snmr","loop_shape"), ("aem","system"), ("aem","noise_calibration"),
+                     ("detect","metric"), ("detect","detectability"), ("occam","regtype"), ("occam","uncertainty"),
                      ("noise","sigma_hat_branch"), ("paths","outputs"), ("paths","logs"))
         haskey(c, sec) && haskey(c[sec], k) || continue
         c[sec][k] isa AbstractString ||
@@ -333,6 +333,16 @@ function check_values(c::Dict, path)
     haskey(c, "detect") && haskey(c["detect"], "metric") &&
         chk(c["detect"]["metric"] in ("integral", "threshold"),
             "[detect] metric must be \"integral\" or \"threshold\", got \"$(c["detect"]["metric"])\"")
+    haskey(c, "detect") && haskey(c["detect"], "detectability") &&
+        chk(c["detect"]["detectability"] in ("cell", "block", "projected"),
+            "[detect] detectability must be \"cell\", \"block\" or \"projected\", got \"$(c["detect"]["detectability"])\"")
+    if haskey(c["aem"], "noise_calibration")
+        nc = c["aem"]["noise_calibration"]
+        chk(nc in ("inflate", "two_term"),
+            "[aem] noise_calibration must be \"inflate\" or \"two_term\", got \"$nc\"")
+        chk(nc != "two_term" || get(c["aem"], "system", "skytem") == "xcite",
+            "[aem] noise_calibration = \"two_term\" is written for system = \"xcite\" only")
+    end
     haskey(c["snmr"], "loop_shape") &&
         chk(c["snmr"]["loop_shape"] in ("square", "circle"),
             "[snmr] loop_shape must be \"square\" or \"circle\", got \"$(c["snmr"]["loop_shape"])\"")
