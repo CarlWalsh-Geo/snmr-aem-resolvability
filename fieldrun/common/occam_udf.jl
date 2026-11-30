@@ -105,9 +105,42 @@
 # :minimise finding the minimum, and :minimise here stops short. By the gate's
 # own logic an allowed value is certain (a fitting model was found) while a
 # rejection is only as good as the search, so the field bands may be NARROWER
-# than the data warrant. Deepening ALPHAS would change published field numbers,
-# so it is not done here on a hunch: it needs a UD42 profile re-run to measure
-# how far the band moves. Nothing in this file is tuned in the meantime.
+# than the data warrant.
+#
+# MEASURED ON UD42, 1 Dec 2026, and it moves the published edge -- the other
+# way. The stored SMR_UD42 profile (ud42_uw, window 26.5-43.8 m, ndata 41,
+# level 44.84, 16 nodes, two polish passes) was re-polished from its own
+# stored models with ALPHAS deepened to (1, .4, .2, .1, .05, .02, .01), in an
+# in-memory copy of this module; nothing on disk changed. The stored chi2 were
+# reproduced to 0.0 first. Under the shallow ladder a further polish pass
+# recovers 0.02 chi2, so the stored profile is converged under its own rule.
+# Under the deep ladder:
+#
+#     node   sigma S/m   stored chi2 -> deep    status (stage rule)
+#      12     0.064        15.95 -> 15.17       admissible -> INDETERMINATE
+#      13     0.095        18.73 -> 16.60       admissible -> INDETERMINATE
+#      14     0.142        32.03 -> 27.12       indeterminate, unchanged
+#      16     0.315       669.41 -> 482.04      rejected -> INDETERMINATE
+#     unconstrained         15.03 -> 13.69
+#
+# No node crosses the 44.84 level in either direction: the chi2 gains are 0.8
+# to 5 near the level, and 187 at the far node that was never in doubt. What
+# changes status is the BOUND RULE. In every deep fit the better model puts
+# cell 38 (101.5 m, far below the window) on the 3.16 S/m ceiling, where the
+# shallow fit had left it at 2.6, 2.2 and 1.9 S/m -- the search stalled just
+# short of the ceiling, and the deeper alpha finishes the job. The stage calls
+# a bound-pinned node indeterminate, and sets the upper edge at the last
+# admissible node below one, so the published upper edge would move from
+# 0.095 S/m (node 13) to 0.043 S/m (node 11): 0.35 dex, by the indeterminacy
+# rule and not by the data. That is the opposite of the "narrower than the data
+# warrant" worry above, and it says the stall was protecting the band from a
+# different defect: a deep conductor the ceiling cannot hold.
+#
+# So deepening ALPHAS is NOT a free improvement, and it is not done here. The
+# stall and the ceiling interact, and the right fix is to the bound rule or the
+# ceiling (a 3.16 S/m cap at 100 m under UD42 is a modelling choice the data
+# are arguing with), measured on more than one site, before the line search is
+# touched. Nothing in this file is tuned in the meantime.
 #
 # THE EARLIER STATED REASON FOR THE FORK IS OBSOLETE, recorded because it
 # explains the file. It read: occam_core hard-codes LO, HI = -3.0, 1.0, which
