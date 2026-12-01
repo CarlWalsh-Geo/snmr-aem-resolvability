@@ -18,10 +18,20 @@
 # rung is 0.01, which that function's own docstring identifies as the overfit
 # end. occam_udf.jl's header carries the argument in full.
 #
-# WHAT JUSTIFIES KEEPING BOTH: test/test_two_solvers.jl, the agreement test at
-# FIXED lambda^2. Same operator, window, forced value, bounds and one lambda^2 --
-# both solvers must agree. The mathematics is one thing; the files differ only in
-# who chooses lambda^2. If that test fails they have drifted and one is wrong.
+# WHAT JUSTIFIES KEEPING BOTH: test/test_two_solvers.jl. It asserts the two
+# things that are true -- the full-ladder :minimise iteration is bit-identical in
+# the two files, and at a FIXED lambda^2 both take the Newton step of the same
+#     Phi = chi2 + lambda^2 (|R m|^2 + beta2 |m - m0|^2),
+# checked against that formula built by hand from aem.J -- and it records the
+# one that is not: at a fixed lambda^2 the two do NOT return the same chi2 and
+# model. :map here accepts a step by Phi and so converges on Phi's minimum;
+# occam_udf's :minimise accepts by chi2 and uses lambda^2 only to shape the
+# step, so it stops on chi2's descent (measured 1 Dec 2026, 3P, C = 0.21 S,
+# lambda^2 = 10: chi2 30.77 here against 30.00 there, Phi 78.45 against 79.02,
+# |grad Phi| 2e-3 against 19). Different objectives, different minimisers,
+# neither wrong. The mathematics is one thing; the files differ in who chooses
+# lambda^2 AND in what a step must improve. If the bit-identity or the shared
+# Newton step fails, they have drifted and one is wrong.
 #
 # DO NOT point the field path here to "unify" them. That was restructure stage 2
 # as first written ("delete occam_udf.jl"); it is withdrawn. Bounds were the
