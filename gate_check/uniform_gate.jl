@@ -83,7 +83,15 @@ const THR = ndata + 3.84; const FAR = 2*THR
 
 @printf("uniform_gate  col=%s shard=%s  window %.1f-%.1f m (L=%.4f m)\n", COL, SHARD, wt, wb, L)
 @printf("  threshold %.2f  bounds %.1e-%.4f S/m  ladder %s  starts %d\n",
-        THR, 10.0^LO, 10.0^HI, string(LADDER), NSTART); flush(stdout)
+        THR, 10.0^LO, 10.0^HI, string(LADDER), NSTART)
+let run = [l for l in LADDER if l >= LAM2MIN - 1e-12]
+    length(run) == length(LADDER) ||
+        @printf("""  --lam2min %g: running %d of %d rungs, %s.
+    Every chi2 below is an UPPER BOUND on the full ladder's, so a REJECT from
+    this run is not a reject. The shard records lam2min and rungs_requested.\n""",
+                LAM2MIN, length(run), length(LADDER), string(Tuple(run)))
+end
+flush(stdout)
 
 rows = NamedTuple[]; models = Dict{String,Vector{Float64}}()
 
@@ -96,6 +104,22 @@ function save_shard(rows, models)
     jldsave(SHARDFILE; col=COL, window=(top=WIN[1],base=WIN[2]), L=L, ndata=ndata,
         threshold=THR, ladder=collect(LADDER), bounds=[LO,HI], starts=NSTART,
         stage0=STAGE0,
+        # WHAT LADDER ACTUALLY RAN. `ladder` is the ladder this script knows,
+        # not the one it ran: with --lam2min only the rungs at or above that
+        # value are solved. Two shards from 25 Nov 2026 -- shard_3S_conf3S and
+        # shard_2Sv2_conf2Sv2 -- hold a SINGLE row at lambda2 = 10 while
+        # advertising ladder = [10, 1, 0.1, 0.01] and complete = true, and
+        # nothing in them says why. Neither a reader nor the report page can
+        # tell a one-rung price from a four-rung one except by counting rows.
+        #
+        # It matters because the smoothest rung is systematically the worst:
+        # on 3S at 0.506 S the ladder goes 52.49 -> 39.48 from lambda2 = 10 to
+        # 0.01, a drop of 13.0, against a threshold of 45.84. A node priced on
+        # lambda2 = 10 alone therefore has a chi2 that is an UPPER BOUND on
+        # what the full ladder would achieve, so calling it REJECTED is unsafe
+        # in the direction that narrows the band -- the same argument
+        # run_aem_profile.jl makes for cells pinned on a model bound.
+        lam2min=LAM2MIN, rungs_requested=[l for l in LADDER if l >= LAM2MIN - 1e-12],
         C=[r.C for r in rows], start=[r.start for r in rows],
         lambda2=[r.lambda2 for r in rows], chi2=[r.chi2 for r in rows],
         steps=[r.steps for r in rows], nfev=[r.nfev for r in rows],
@@ -186,6 +210,9 @@ f = SHARDFILE
 const NTHREW = count(r -> r.status == "threw", rows)
 jldsave(f; col=COL, window=(top=wt,base=wb), L=L, ndata=ndata, threshold=THR,
     stage0=STAGE0, complete=(NTHREW == 0), nthrew=NTHREW,
+    # see save_shard: `complete` says no solve threw. It does NOT say the full
+    # ladder ran. rungs_requested is what ran.
+    lam2min=LAM2MIN, rungs_requested=[l for l in LADDER if l >= LAM2MIN - 1e-12],
     ladder=collect(LADDER), bounds=[LO,HI], starts=NSTART,
     C=[r.C for r in rows], start=[r.start for r in rows],
     lambda2=[r.lambda2 for r in rows], chi2=[r.chi2 for r in rows],

@@ -1150,7 +1150,88 @@ end
 gate_models = [nodes[c].model for c in Cs]
 gate_chi2   = [nodes[c].chi2 for c in Cs]
 gate_ob     = [onbound(nodes[c].model, mbounds) for c in Cs]
-gate_adm    = [nodes[c].chi2 <= TABS for c in Cs]
+
+# ---- A SHORT-PRICED NODE CANNOT BE CALLED REJECTED -------------------------
+#
+# A node's chi2 here is the MINIMUM over the lambda^2 rungs that are on disk,
+# and not every node has the same rungs. --lam2min runs only the smooth end,
+# and two shards from 25 Nov 2026 -- shard_3S_conf3S and shard_2Sv2_conf2Sv2 --
+# carry a SINGLE row at lambda2 = 10 while advertising ladder =
+# [10, 1, 0.1, 0.01] and complete = true. Nothing in them said why, because
+# uniform_gate.jl did not record lam2min; it does now.
+#
+# The smoothest rung is systematically the worst, so a short-priced node's
+# chi2 is an UPPER BOUND on what the full ladder would reach. Comparing it
+# against TABS and writing REJECTED is unsafe in the direction that narrows
+# the band -- the same argument run_aem_profile.jl makes for cells pinned on a
+# model bound, and the same three-state answer: adm, INDETERMINATE, rejected.
+#
+# A SHORT-PRICED NODE IS INDETERMINATE WHENEVER IT IS ABOVE THE THRESHOLD.
+# No extrapolation. The first version of this rule measured how much the
+# ladder buys on the column's full-ladder nodes, took the largest such drop,
+# and only called a node indeterminate if subtracting that drop crossed the
+# threshold. Running the two one-rung nodes down the full ladder showed that
+# is NOT conservative:
+#
+#   3S   at 1.400 S  lambda2 10 -> 0.01:  50.82, 45.29, 40.21, ...
+#                    the column's largest full-ladder drop was 21.23, and the
+#                    node is admissible by lambda2 = 1 -- correctly called
+#   2Sv2 at 6.400 S  lambda2 10 -> 1:     79.21, 52.07
+#                    a drop of 27.1 already, against a column maximum of
+#                    16.24. The extrapolated rule called this one "rejected,
+#                    and the full ladder could not save it", which the ladder
+#                    then went most of the way to disproving.
+#
+# The drop is largest near the edge, which is exactly where the short-priced
+# nodes are, so a column-wide maximum understates it there. The honest
+# statement is the weaker one: a chi2 from fewer rungs is an upper bound, and
+# an upper bound above the threshold decides nothing. LADDER_WORTH is still
+# measured and reported, because it says how much is at stake, but it is not
+# used to rule anything out.
+#
+# EXCEPT where the gate itself already decided. uniform_gate.jl abandons a
+# value as REJECTED-FAR when chi2 exceeds 2 x threshold and the last rung
+# bought less than a factor of two, so those nodes are short BECAUSE they were
+# hopeless, not for want of trying. Using rung count alone marked 3S's nodes
+# at chi2 4953, 22203, 51168, 96283 and 142264 "indeterminate", which is
+# absurd. The gate's own abandon level is the right line: above 2 x threshold
+# a short price is still a rejection, below it a short price decides nothing.
+# the cut-off itself comes back from classify_nodes as ST.farlev
+include(joinpath(ROOT, "src", "gate_states.jl")); using .GateStates
+nrungs      = [length(get(G.ladder, c, Dict())) for c in Cs]
+smoothest   = [let r = get(G.ladder, c, Dict())
+                   isempty(r) ? NaN : r[maximum(keys(r))].chi2
+               end for c in Cs]
+const LADDER_WORTH = ladder_worth(gate_chi2, nrungs, smoothest)
+const ST    = classify_nodes(gate_chi2, nrungs, TABS)
+const NFULL = ST.nfull
+gate_short, gate_indet, gate_adm = ST.short, ST.indet, ST.adm
+
+@printf("\n  ladder: %d rungs at most; it is worth up to %.2f chi2 on this column's\n",
+        NFULL, LADDER_WORTH)
+@printf("    full-ladder nodes (smoothest rung minus best)\n")
+let ns = findall(gate_short)
+    if isempty(ns)
+        @printf("    every node priced on all %d rungs\n", NFULL)
+    else
+        @printf("    %d of %d nodes priced on FEWER rungs:\n", length(ns), length(Cs))
+        for i in ns
+            @printf("      C = %-10.4f %d of %d rungs  chi2 %-10.3f %s\n",
+                    Cs[i], nrungs[i], NFULL, gate_chi2[i],
+                    gate_adm[i]   ? "admissible on these rungs alone" :
+                    gate_indet[i] ? "INDETERMINATE -- an upper bound between " *
+                                    "$(round(TABS, digits=2)) and $(round(ST.farlev, digits=2)) " *
+                                    "decides nothing; the ladder is worth up to " *
+                                    "$(round(LADDER_WORTH, digits=2)) on this column" :
+                                    "rejected -- above 2x threshold, which is the gate's " *
+                                    "own REJECTED-FAR level")
+        end
+        nind = count(gate_indet)
+        nind == 0 ||
+            @printf("    %d INDETERMINATE node%s: the band's edge is NOT established there.\n",
+                    nind, nind == 1 ? "" : "s")
+    end
+end
 
 const Ctruth_fine = NOTRUTH ? NaN : truth_window_fine(TRUTHF, WTOP, WBOT)
 
@@ -1196,6 +1277,11 @@ function js_payload()
     # gate
     print(io, "gate:{C:", jarr(Cs), ",chi2:", jarr(gate_chi2),
           ",adm:[", join([x ? "1" : "0" for x in gate_adm], ","), "]",
+          # three states, not two: a node priced on fewer lambda^2 rungs than
+          # the rest has an upper-bound chi2, so "rejected" is not available
+          ",short:[", join([x ? "1" : "0" for x in gate_short], ","), "]",
+          ",indet:[", join([x ? "1" : "0" for x in gate_indet], ","), "]",
+          ",ladderworth:", jnum(LADDER_WORTH), ",nfullrungs:", NFULL,
           ",best:", jnum(bestC),
           ",m:[", join([jarr(m) for m in gate_models], ","), "]",
           ",ob:[", join([jiarr(v .- 1) for v in gate_ob], ","), "]",
