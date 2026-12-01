@@ -28,7 +28,17 @@ set -u
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 
-GATEDIR="gate_check/results/overnight_20261124-221707/validated,gate_check/results/smoothedge_20261125-064415"
+# THREE FOLDERS, merged. read_uniform_many keeps the LOWER chi2 per node, so a
+# later folder wins only by fitting better. The gate of record
+# (overnight_20261124-221707) is never written to.
+#
+# reprice_20261202 holds the nine nodes that had been priced on ONE lambda^2
+# rung of four by a --lam2min run, re-solved down the whole ladder. EIGHT OF
+# THE NINE FLIP from REJECT to admissible, by 9.1 to 16.5 chi2; the ninth
+# misses by 0.26. Without this folder the pages put four upper band edges too
+# low, which overstates how well the AEM pins conductance in the window. See
+# that folder's PROVENANCE.md for the node-by-node table.
+GATEDIR="gate_check/results/overnight_20261124-221707/validated,gate_check/results/smoothedge_20261125-064415,gate_check/results/reprice_20261202"
 
 # SHARED, not per-column, and passed explicitly for that reason: only
 # sensdepth_2P and sensdepth_3P exist, and all four committed pages recorded
