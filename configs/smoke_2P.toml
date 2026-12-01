@@ -30,7 +30,27 @@
 # see the whole difference between two columns on one screen.
 extends = "../config.toml"
 
-name  = "synth_2P"
+# NOT "synth_2P". A smoke run used to declare the production name and the
+# production [output].dir, so it wrote outputs/synth_2P/verdict_synth_2P.md,
+# stage4_synth_2P.jld2 and the rest -- filenames a production run would write,
+# in the directory a production run writes to, carrying numbers this file's own
+# header says are "far too small for a number worth quoting". LABEL="_smoke"
+# protected the intermediates (data/aem2P_smoke/) and never reached the
+# outputs: the cheap artefacts were guarded and the ones that look like results
+# were not.
+#
+# Found 2 Dec 2026 by running the workflow in a clean clone. Two consequences,
+# both now closed by this name:
+#
+#   a smoke run silently overwrote the production verdict table for its column
+#   test_gate_acceptance.jl keys its expectation table on this name, so it
+#   applied production targets -- window 17.50-33.50 m, band 6.3697-7.1469 S,
+#   nnodes >= 15 -- to a 3-node smoke grid and failed 8 assertions, which is
+#   indistinguishable from a regression
+#
+# With a name of its own the smoke output says what it is in every filename,
+# and that test finds no release output for synth_2P and skips, which is true.
+name  = "smoke_2P"
 label = "test two, confined Calivil/Renmark aquifers, tier P"
 
 [data]
@@ -53,7 +73,7 @@ area_check = 10000.0
 noise_tier = "typical"
 
 [output]
-dir = "outputs/synth_2P"
+dir = "outputs/smoke_2P"   # see the note on `name`: never the production dir
 
 # A gate grid small enough to finish. Stage 4's cost is an Occam solve, a
 # lambda-squared sweep and a bisection PER node, so --nsamples does nothing to
