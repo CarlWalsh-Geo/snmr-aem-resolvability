@@ -80,6 +80,41 @@ const COLNAME = arg("name", "Test one")
 # shard_<col>_<k>.jld2 and its edges bisect_<col>.jld2. Only --gatedir uses it.
 const COL     = arg("col", "3P")
 const TRUTHF  = abspath_rel(arg("truth", "data/truth_murray3P.jld2"))
+
+# ---- THE NAME MUST AGREE WITH THE COLUMN -----------------------------------
+#
+# docs/columns.md owns the convention: a `3*` tag is TEST ONE, the unconfined
+# Loxton-Parilla sands; a `2*` tag is TEST TWO, the confined pair. 3S and 2S
+# are the SALINE CONTROLS of 3P and 2P -- a control shares its parent's clay,
+# porosity and water content bit for bit and differs only in pore-water
+# conductivity -- so 3S is test ONE's control, not test two.
+#
+# The labels have been swapped twice. Once on 13 Oct 2026, across the figures
+# and notes. Again on 1 Dec 2026, when tools/README_report.md's command block
+# was copied into make_paper_pages.sh: it called 2Pv2 "Test one, brackish" and
+# 3S "Test two", and four pages were rebuilt and reported as done under those
+# titles. Nothing objected, because the title is a free string.
+#
+# It is not free any more. The tag's leading digit decides which test number
+# the name may claim.
+let lc = lowercase(COLNAME)
+    saysone = occursin("one", lc) || occursin(" 1", lc)
+    saystwo = occursin("two", lc) || occursin(" 2", lc)
+    fam = startswith(COL, "3") ? 1 : startswith(COL, "2") ? 2 : 0
+    bad = fam == 1 ? saystwo && !saysone :
+          fam == 2 ? saysone && !saystwo : false
+    bad && error("""
+        --col $COL with --name "$COLNAME".
+
+        docs/columns.md: a 3* column is TEST ONE (unconfined Loxton-Parilla
+        sands), a 2* column is TEST TWO (the confined pair). 3S and 2S are the
+        SALINE CONTROLS of 3P and 2P, so 3S is test ONE's control.
+
+        This name claims test $(fam == 1 ? 2 : 1) for a test-$(fam) column.
+        The labels have been swapped twice before; use the name the committed
+        page carries, or tools/make_paper_pages.sh, which holds all four.
+        """)
+end
 # --notruth: a FIELD site has no truth. Every truth line, the true window
 # conductance and the true water content are then omitted rather than drawn
 # empty or, worse, drawn as zero. The three geometry numbers the SNMR kernel

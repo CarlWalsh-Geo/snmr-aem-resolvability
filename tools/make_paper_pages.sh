@@ -47,11 +47,23 @@ GATEDIR="gate_check/results/overnight_20261124-221707/validated,gate_check/resul
 SENS="gate_check/results/sensdepth_3P.jld2"
 
 # col | name | aem run tag | snmr pooled run | window top | window base
+# THE NAMES ARE THE COMMITTED PAGES' OWN colname, verbatim. They were first
+# copied out of tools/README_report.md's command block, which had them WRONG on
+# two of four: it called 2Pv2 "Test one, brackish" and 3S "Test two", swapping
+# the test numbers. docs/columns.md owns the convention -- 3* is test one, the
+# unconfined Loxton-Parilla sands; 2* is test two, the confined pair; 3S and 2S
+# are the SALINE CONTROLS of 3P and 2P, sharing their parent's clay, porosity
+# and water content bit for bit and differing only in pore-water conductivity.
+# So 3S is test one's control, not test two.
+#
+# This is the second time these labels have been swapped in this project; the
+# first was 13 Oct 2026. make_report.jl now refuses a name whose test number
+# contradicts the column tag, so a third time fails loudly.
 COLUMNS=(
   "3P|Test one|m4c1|3PT_pooled_20261118-145749|7.5|23.5"
-  "2Pv2|Test one, brackish|m4c5|2Pv2T_pooled_20261122-171425|17.5|33.5"
-  "3S|Test two|m4c3|3ST_pooled_20261118-121816|7.5|23.5"
-  "2Sv2|Test two, brackish|m4c6|2Sv2T_pooled_20261122-180650|17.5|33.5"
+  "2Pv2|Test two, uniform-window gate|m4c5|2Pv2T_pooled_20261122-171425|17.5|33.5"
+  "3S|Test one saline control (3S), uniform-window gate|m4c3|3ST_pooled_20261118-121816|7.5|23.5"
+  "2Sv2|Test two v2 brackish (2Sv2), uniform-window gate|m4c6|2Sv2T_pooled_20261122-180650|17.5|33.5"
 )
 
 want=${1:-}
