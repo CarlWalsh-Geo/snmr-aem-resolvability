@@ -72,6 +72,44 @@ pages were silently not rebuilt. The script checks each exit status.
 For which column is which, and the label swap that older figures predate, see
 `docs/columns.md`. Not repeated here: it is the one place that owns it.
 
+## The paper's figures come out of the page
+
+Not out of a second plotting script. `tools/export_figures.sh` renders the
+page itself in figure mode, so a figure and the page cannot disagree about the
+numbers — they are the same draw calls.
+
+```sh
+bash tools/check_page.sh   figures/report_3S_uniform.html
+bash tools/export_figures.sh figures/report_3S_uniform.html depth figures/fig_depth_3S light
+```
+
+Views are `depth`, `aemfit` and `misfit`. Each run writes three files:
+
+| file | what it is |
+|---|---|
+| `<stem>.png` | 4252 x 2128 px, which is 600 dpi across a 180 mm column — the canvas backing store really is 4x, not an upscaled screen grab |
+| `<stem>.svg` | the page's own SVG recorder over the same draw calls, text left in the DOM |
+| `<stem>.facts.txt` | the caption material: column, gate folders, SNMR and AEM runs, window, conductances tested, admissible count, threshold, selected C |
+
+The `.facts.txt` is the reason this route is worth the headless Chrome
+dependency. It carries the provenance **with** the figure, so a caption cannot
+drift from what was drawn. A figure exported today records
+`gate=... + results/reprice_20261202 (uniform window)`, which is how a reader
+can tell it post-dates the one-rung re-pricing.
+
+Run `check_page.sh` first. A page that builds is not a page that works: a
+duplicated identifier once killed the whole script while the file still looked
+right, and the slider never initialised.
+
+**There is no matplotlib path.** `tools/make_figures.py` existed outside the
+repository and re-implemented the panels; it drifted on both axes it could —
+it knew only the `3P, 2P, 3S, 2S` columns while the pages of record are
+`3P, 2Pv2, 3S, 2Sv2`, and it keyed its column off the file name so it could
+only ever read the OLD non-uniform `report_<col>.json`. The static figures in
+`figures/` dated 19–20 Nov 2026 came from it, which is why they pre-date the
+gate that `paper-snapshot-20261124` declares of record. Re-export from the
+page instead.
+
 ## Field sites
 
 A field page takes `--notruth` (there is no truth to draw), `--aemdraws`
