@@ -56,6 +56,7 @@ there is no ladder to choose from.
 
 ```sh
 julia --project=. tools/make_report.jl --notruth --force \
+  --config   <survey petrophysics toml> \
   --aemdraws <outputs>/aem_td_<site>.jld2 \
   --gatefile <outputs>/aem_profile_<site>.jld2 \
   --snmr     <outputs>/smr_transd_<site>.jld2 \
@@ -67,8 +68,17 @@ The three geometry numbers are not defaults and must come from the survey's own
 system description, not from another site's page: `--loopside` is the SNMR loop
 side in metres, `--incdeg` the field inclination, `--bet` the Earth field
 magnitude in tesla. Taking them from the wrong site silently rescales the
-kernel. The petrophysics a field page quotes still comes from a synthetic
-config, which is wrong for any real site; a per-survey config is outstanding.
+kernel.
+
+`--config` is REQUIRED with `--notruth` and has no default for a field site.
+The porosity range, cementation exponent, mg/L per S/m and clay ceiling come
+from it, and the salinity the page quotes is
+`(sigma_bulk - clay) / theta^m * mg_per_sm`, so a config from the wrong basin
+changes three of those four terms. There is no Birrindudu or UDF config yet, so
+until there is, a field page has to be built with `--config
+configs/synth_3P.toml` named deliberately. The provenance line then reads
+`petrophysics synth_3P.toml` and flags it as a synthetic column; that flag is
+accurate and should stay until a survey config replaces it.
 
 Field pages are output too, and carry per-cell posterior percentiles for a real
 site, so they are not committed for a second reason as well.
