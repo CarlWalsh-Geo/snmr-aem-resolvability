@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# make_paper_pages.sh -- rebuild the four paper report pages.
+#
+# WHY THIS EXISTS. tools/README_report.md carried the four commands as
+#
+#   julia --project=. tools/make_report.jl --col 3P --name "Test one" --out ...
+#
+# and --col does NOT select the inputs. make_report.jl says so in its own
+# comment -- "Only --gatedir uses it" -- and EIGHT other flags default to 3P:
+# --aem, --snmr, --truth, --config, --gate, --sens, --smooth, --smrdata, plus
+# --top and --base. So the documented command built a 2Sv2 page from the 3P
+# ensembles, the 3P truth, the 3P petrophysics and the 3P window, labelled it
+# "Test two, brackish", and exited 0. Four pages were regenerated that way on
+# 1 Dec 2026 before the json provenance was compared against the committed
+# pages and the substitution showed up.
+#
+# The flags here were recovered from the committed pages' own .json, which
+# record aem_dirs, snmr_run, gate, pet and win. They are not reconstructed
+# from memory.
+#
+#   ./tools/make_paper_pages.sh            all four
+#   ./tools/make_paper_pages.sh 2Sv2       one
+#
+# The inputs live under data/ and gate_check/results/, both gitignored, so
+# this runs where the workflow has been run and nowhere else.
+set -u
+
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+
+GATEDIR="gate_check/results/overnight_20261124-221707/validated,gate_check/results/smoothedge_20261125-064415"
+
+# SHARED, not per-column, and passed explicitly for that reason: only
+# sensdepth_2P and sensdepth_3P exist, and all four committed pages recorded
+# the same sensitivity depth, 84.606 m at frac 0.01. Naming it here keeps it a
+# visible choice rather than a 3P default that happens to be right.
+SENS="gate_check/results/sensdepth_3P.jld2"
+
+# col | name | aem run tag | snmr pooled run | window top | window base
+COLUMNS=(
+  "3P|Test one|m4c1|3PT_pooled_20261118-145749|7.5|23.5"
+  "2Pv2|Test one, brackish|m4c5|2Pv2T_pooled_20261122-171425|17.5|33.5"
+  "3S|Test two|m4c3|3ST_pooled_20261118-121816|7.5|23.5"
+  "2Sv2|Test two, brackish|m4c6|2Sv2T_pooled_20261122-180650|17.5|33.5"
+)
+
+want=${1:-}
+rc=0
+for spec in "${COLUMNS[@]}"; do
+  IFS='|' read -r col name tag pooled top base <<<"$spec"
+  [ -n "$want" ] && [ "$want" != "$col" ] && continue
+
+  aem="data/aem${col}_${tag}e1,data/aem${col}_${tag}e2,data/aem${col}_${tag}e3,data/aem${col}_${tag}e4"
+  snmr="data/stage2/${pooled}/cond_C2_typical${col}T.jld2"
+  truth="data/truth_murray${col}.jld2"
+  cfg="configs/synth_${col}.toml"
+  smrdata="data/smr_data_murray${col}T.jld2"
+  out="figures/report_${col}_uniform.html"
+
+  # Refuse rather than substitute: every one of these has a 3P default, and a
+  # missing file is what silently produced a 3P page under a 2Sv2 label.
+  missing=""
+  for f in $truth $cfg $smrdata $snmr; do
+    [ -e "$ROOT/$f" ] || missing="$missing $f"
+  done
+  IFS=','; for d in $aem; do [ -d "$ROOT/$d" ] || missing="$missing $d"; done; unset IFS
+  if [ -n "$missing" ]; then
+    printf '%-6s SKIPPED, missing:%s\n' "$col" "$missing"
+    rc=1
+    continue
+  fi
+
+  printf '%-6s building ... ' "$col"
+  if julia --project=. tools/make_report.jl \
+        --col "$col" --name "$name" --force \
+        --aem "$aem" --snmr "$snmr" --truth "$truth" --config "$cfg" \
+        --smrdata "$smrdata" --gatedir "$GATEDIR" --sens "$SENS" \
+        --top "$top" --base "$base" \
+        --out "$out" > "logs/page_${col}.log" 2>&1; then
+    printf 'ok  %s KB\n' "$(( $(stat -c%s "$out") / 1024 ))"
+  else
+    printf 'FAILED, see logs/page_%s.log\n' "$col"
+    rc=1
+  fi
+done
+exit $rc

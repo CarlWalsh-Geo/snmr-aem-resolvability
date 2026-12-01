@@ -20,7 +20,13 @@
 # So the second asserts the failure is NOT this one -- it still fails, on the
 # missing ensembles, which is the right place for it to fail.
 #
-# Cheap: both exit during argument handling, before any data is read.
+# A third assertion was added when --col turned out to have the same shape of
+# problem: it selects the gate shards and NOTHING else, so --col 2Sv2 with no
+# other flags built a page from the 3P ensembles, the 3P truth, the 3P
+# petrophysics and the 3P window and exited 0. Those were the commands in
+# tools/README_report.md.
+#
+# Cheap: all of these exit during argument handling, before any data is read.
 
 using Test
 
@@ -70,5 +76,38 @@ else
             # either version of the script.
             @test occursin("AEM ensemble", txt)
         end
+    end
+
+    @testset "a named column with 3P defaults is refused" begin
+        out = IOBuffer()
+        # no --notruth here: this is the synthetic path
+        cmd = Cmd(`$(Base.julia_cmd()) --project=$ROOT $MR --col 2Sv2
+                   --name "Test two, brackish" --force --out
+                   $(joinpath(mktempdir(), "unwritten.html"))`;
+                  dir = ROOT, ignorestatus = true)
+        p = run(pipeline(cmd; stdout = out, stderr = out))
+        txt = String(take!(out))
+        @test p.exitcode != 0
+        @test occursin("3P defaults", txt)
+        # it must NAME the flags, not just object
+        for f in ("--aem", "--truth", "--config", "--smrdata")
+            @test occursin(f, txt)
+        end
+        @test !occursin("standalone document", txt)
+    end
+
+    @testset "an explicit flag is never objected to" begin
+        # --gatedir supersedes --gate and --smooth, so naming the other eight
+        # is enough to satisfy the guard. It still fails -- the inputs named
+        # here do not exist in a clone -- but NOT on the column check.
+        out = IOBuffer()
+        cmd = Cmd(`$(Base.julia_cmd()) --project=$ROOT $MR --col 2Sv2
+                   --name x --force --aem a --snmr b --truth c --config d
+                   --smrdata e --sens f --gatedir g --top 17.5 --base 33.5
+                   --out $(joinpath(mktempdir(), "unwritten.html"))`;
+                  dir = ROOT, ignorestatus = true)
+        p = run(pipeline(cmd; stdout = out, stderr = out))
+        txt = String(take!(out))
+        @test !occursin("3P defaults", txt)
     end
 end
