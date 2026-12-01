@@ -105,9 +105,25 @@ else
         @test collect(OC2.Λ2) == collect(OU2.Λ2)
         @test OC2.ALPHAS == OU2.ALPHAS
 
-        # ---- 1. same algorithm: full-ladder :minimise, bit for bit
+        # COST SPLIT, decided 1 Dec 2026. The STRUCTURAL claims -- same
+        # constants, same Newton system, the hand-built step -- are one Jacobian
+        # and one linear solve each, seconds, and they are the heart of "one
+        # Newton system". The two CONVERGED comparisons need full solves and run
+        # 5-10 minutes against the rest of this suite's 97 seconds, so they sit
+        # behind RUN_SLOW_TESTS.
+        #
+        # NOT all-or-nothing, deliberately. With the whole testset gated, a
+        # solver edit that broke the Newton system would ship unnoticed until
+        # somebody remembered the flag -- the same failure as a test nobody
+        # runs. The cheap half runs every time.
+        T2_SLOW = get(ENV, "RUN_SLOW_TESTS", "") in ("1", "true", "yes")
+        T2_SLOW || @info("test_two_solvers: the two CONVERGED comparisons are " *
+                         "skipped (5-10 min); RUN_SLOW_TESTS=1 runs them. The " *
+                         "Newton-system checks below always run.")
+
+        # ---- 1. same algorithm: full-ladder :minimise, bit for bit  [SLOW]
         @printf("  %-28s %-6s %12s %12s %10s %10s\n", "", "C (S)", "core chi2", "udf chi2", "rel chi2", "max dm")
-        for C in (0.21, 0.30)
+        for C in (T2_SLOW ? (0.21, 0.30) : ())
             v = log10(C / b.L)
             mc, chic = OC2.with_bounds(LO, HI) do
                 r = OC2.occam(b.aem, fill(-2.0, b.n), b.m0, b.R, b.ndata;
@@ -185,7 +201,8 @@ else
         #           on chi2's descent; Phi(core) <= Phi(udf), and the two differ
         @printf("  %-6s %-5s | %10s %10s | %10s %10s | %9s %9s | %7s\n",
                 "C", "l2", "chi2 core", "chi2 udf", "phi core", "phi udf", "|gPhi| c", "|gPhi| u", "max dm")
-        for C in (0.21, 0.30), l2 in (10.0, 1.0)
+        # [SLOW] the converged comparison: Phi-minimiser against chi2-minimiser
+        for C in (T2_SLOW ? (0.21, 0.30) : ()), l2 in (10.0, 1.0)
             v = log10(C / b.L)
             mc, chic, _, nfo = OC2.with_bounds(LO, HI) do
                 OC2.occam(b.aem, fill(-2.0, b.n), b.m0, b.R, b.ndata; fixidx=b.fixidx,
