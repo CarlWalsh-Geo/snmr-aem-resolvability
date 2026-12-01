@@ -158,7 +158,11 @@ end
             # prints its own ok/FAIL and exit(1)s on failure -- so included it
             # contributes ZERO assertions on a pass and kills this process on a
             # fail. Run as a subprocess below, like the other exit() scripts.
-            ("gate acceptance",   "test_gate_acceptance.jl",  String[]))
+            ("gate acceptance",   "test_gate_acceptance.jl",  String[]),
+            # Added 1 Dec 2026 with the --config guard. Spawns two short
+            # julia processes; both exit during argument handling, so it
+            # needs no ensembles and no truth.
+            ("report config guard", "test_report_config.jl",  String[]))
         f = joinpath(@__DIR__, script)
         # A bare *.jld2 name goes through the resolver; anything with a
         # separator is a literal path relative to the repository root.

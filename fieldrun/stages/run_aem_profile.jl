@@ -153,7 +153,7 @@ function profile_site(field_id; grid = build_grid())
     nbd = zeros(Int, npts)
     i0 = argmin(abs.(lt .- log10(σ_unc)))
     fitval(lv, starts) = occam_multi(aem, starts, m0, R, ndata; fixidx = fixidx,
-                                     fixval = lv, mode = :minimise, ctype = :mean)
+                                     fixval = lv, mode = :minimise, ctype = :uniform)
     t0 = time()
     if REPOLISH && isfile(done)
         P0 = load(done)
@@ -207,6 +207,15 @@ function profile_site(field_id; grid = build_grid())
                 χu - χref)
 
     rlevel = ndata + DCHI[2]
+    # The relative level the synthetic gate leads with: the best achievable
+    # fit plus 3.84, rather than ndata plus 3.84. Both are reported. Which one
+    # a field site should lead with depends on whether its stated noise is
+    # right, and chi2_ref / ndata is the number that says.
+    rlevel_rel = χref + DCHI[2]
+    @printf("  levels: absolute %.3f = ndata + 3.84; relative %.3f = best fit %.3f + 3.84\n",
+            rlevel, rlevel_rel, χref)
+    @printf("  best fit %.4f per datum, so the relative level is %s\n",
+            χref / ndata, rlevel_rel < rlevel ? "TIGHTER than the absolute" : "looser")
     # THREE STATES. indet = the fit put cells on the model bound, so its chi2 is
     # an upper bound and admissibility cannot be decided; adm = admissible and
     # clean; the rest are cleanly rejected.
@@ -229,7 +238,7 @@ function profile_site(field_id; grid = build_grid())
         @printf("  fixed at ANY conductivity on this grid without exceeding the level\n")
     else
         ilo, ihi = minimum(adm), maximum(adm)
-        function bisect(i_in, i_out)
+        function bisect(i_in, i_out, level = rlevel)
             lin, lout = lt[i_in], lt[i_out]
             m_in, m_out = models[i_in], models[i_out]
             χin, χout = χprof[i_in], χprof[i_out]
@@ -237,7 +246,7 @@ function profile_site(field_id; grid = build_grid())
                 abs(χout - χin) < RCHI && break
                 lmid = (lin + lout) / 2
                 m, χ = fitval(lmid, [m_in, m_out, mu])
-                if χ <= rlevel
+                if χ <= level
                     lin, m_in, χin = lmid, m, χ
                 else
                     lout, m_out, χout = lmid, m, χ
@@ -278,6 +287,41 @@ function profile_site(field_id; grid = build_grid())
         @printf("     = [%.0f, %.0f] ohm.m, %.2f decades wide; unconstrained fit at %.4f\n",
                 1 / edge_hi, 1 / edge_lo, log10(edge_hi / edge_lo), σ_unc)
     end
+    # ---- the same edges under the RELATIVE level -------------------------
+    edge_lo_rel = edge_hi_rel = NaN
+    lo_open_rel = hi_open_rel = false
+    lo_reason_rel = hi_reason_rel = "no admissible node on the grid"
+    let adm_r = findall(i -> isfinite(χprof[i]) && χprof[i] <= rlevel_rel && nbd[i] == 0, 1:npts)
+        if isempty(adm_r)
+            @printf("  RELATIVE: nothing admissible at chi2 <= %.2f (min %.2f)\n",
+                    rlevel_rel, minimum(χprof))
+        else
+            ilo_r, ihi_r = minimum(adm_r), maximum(adm_r)
+            lo_reason_rel = hi_reason_rel = "chi2 crossing"
+            if ilo_r == 1
+                edge_lo_rel = targets[1]; lo_open_rel = true
+                lo_reason_rel = WIDE ? "grid floor = model bound" : "grid floor (sweep limit)"
+            elseif nbd[ilo_r - 1] > 0
+                edge_lo_rel = targets[ilo_r]; lo_open_rel = true
+                lo_reason_rel = "node below is indeterminate (on the model bound)"
+            else
+                edge_lo_rel, _ = bisect(ilo_r, ilo_r - 1, rlevel_rel)
+            end
+            if ihi_r == npts
+                edge_hi_rel = targets[npts]; hi_open_rel = true
+                hi_reason_rel = "grid ceiling (sweep limit)"
+            elseif nbd[ihi_r + 1] > 0
+                edge_hi_rel = targets[ihi_r]; hi_open_rel = true
+                hi_reason_rel = "node above is indeterminate (on the model bound)"
+            else
+                edge_hi_rel, _ = bisect(ihi_r, ihi_r + 1, rlevel_rel)
+            end
+            @printf("  RELATIVE band [%.5f, %.5f] S/m%s%s  (%d of %d nodes)\n",
+                    edge_lo_rel, edge_hi_rel, lo_open_rel ? " [OPEN low]" : "",
+                    hi_open_rel ? " [OPEN high]" : "", length(adm_r), npts)
+        end
+    end
+
     for (lbl, Δ) in zip(("68%", "95%", "99%"), DCHI)
         ok = findall(i -> isfinite(χprof[i]) && χprof[i] <= ndata + Δ && nbd[i] == 0, 1:npts)
         isempty(ok) ? @printf("    %-4s nothing on the grid\n", lbl) :
@@ -296,7 +340,13 @@ function profile_site(field_id; grid = build_grid())
         edge_lo_dchi = lo_dchi, edge_hi_dchi = hi_dchi,
         npts = npts, pad = PAD, npass = NPASS,
         nbound = nbd, wide = WIDE, bound_lo = BD.lo, bound_hi = BD.hi,
-        edge_lo_reason = lo_reason, edge_hi_reason = hi_reason)
+        edge_lo_reason = lo_reason, edge_hi_reason = hi_reason,
+        # both rules side by side; the unsuffixed names stay ABSOLUTE so
+        # nothing downstream changes meaning underneath it
+        window_mode = "uniform", rlevel_abs = rlevel, rlevel_rel = rlevel_rel,
+        edge_lo_rel = edge_lo_rel, edge_hi_rel = edge_hi_rel,
+        edge_lo_open_rel = lo_open_rel, edge_hi_open_rel = hi_open_rel,
+        edge_lo_reason_rel = lo_reason_rel, edge_hi_reason_rel = hi_reason_rel)
     (field_id = field_id, win = (za, zb), σ_unc = σ_unc,
      lo = edge_lo, hi = edge_hi, ndata = ndata, chi2n_unc = χu / ndata)
 end
