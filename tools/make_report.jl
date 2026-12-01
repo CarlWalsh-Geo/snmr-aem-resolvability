@@ -1130,8 +1130,17 @@ function js_payload()
           # a field site has no truth: emit [] so the JS draws nothing, rather
           # than a vector of nothings that jnum cannot format
           ",truth:", jarr(σtruth_aem === nothing ? Float64[] : σtruth_aem),
-          ",ndraw:", size(σ_aem, 2), ",nens:", length(AEMDIRS),
-          ",src:", jstr(collapse_names(basename.(AEMDIRS))), "},")
+          # BOTH of these were computed from AEMDIRS, the synthetic default,
+          # even when --aemdraws supplied the AEM from one field file. So the
+          # provenance line on every field page read "AEM aem3P_b1e1-4 x4",
+          # naming four synthetic ensembles that contributed nothing. The
+          # aem_dirs key below was added for exactly this reason and is used
+          # only by the citation string; the line a reader sees was not fixed.
+          ",ndraw:", size(σ_aem, 2),
+          ",nens:", isempty(AEMDRAWS) ? length(AEMDIRS) : 1,
+          ",src:", jstr(isempty(AEMDRAWS) ?
+                        collapse_names(basename.(AEMDIRS)) :
+                        basename(AEMDRAWS)), "},")
     # SNMR
     print(io, "snmr:{z:", jarr(zsmr),
           ",lo:", jnum(SNMR_LO), ",hi:", jnum(SNMR_HI), ",nb:", SNMR_NB,
