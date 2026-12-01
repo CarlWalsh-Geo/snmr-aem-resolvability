@@ -52,6 +52,22 @@ function truth_path(name::AbstractString; root = normpath(joinpath(@__DIR__, "..
     for d in split(get(ENV, "SYNTH_TRUTH_DIR", ""), ':'; keepempty = false)
         push!(cands, joinpath(String(d), name))
     end
+    # COMMITTED FIXTURES FIRST, so a clean clone and CI can run the numerics.
+    # Until 2 Dec 2026 the only references were outside the repository and CI
+    # therefore skipped every test that compares a number against a stored
+    # one: the gate solver, the conductance constraint and test_paper_3P. CI
+    # reported 192 of 192 green while checking no number at all. The two files
+    # here are 133 KB of SYNTHETIC products -- model parameters and profiles,
+    # no field data -- so the only objection to committing them was that they
+    # were unpublished, which was a release decision and has been made.
+    #
+    # WHICH COPY MATTERS. truth_murray3P exists in two generations that agree
+    # on the physics to 1.19e-15 over 18 shared keys but carry different
+    # metadata: the data/ one has lowercase `p_clay`, `m_archie`, `σ_clay`;
+    # the generator's HYP_SYNTH one has `P_CLAY`, `M_ARCHIE`, `σ_SURF`.
+    # test_paper_3P reads `p_clay`, so the fixture is the data/ generation.
+    # The HYP_SYNTH one would turn a skip into a KeyError.
+    push!(cands, joinpath(@__DIR__, "fixtures", name))
     push!(cands, joinpath(root, "data", name))
     push!(cands, joinpath(root, "..", "synthetics", "outputs", "HYP_SYNTH", name))
     for c in cands
@@ -65,6 +81,7 @@ function truth_searched(name::AbstractString; root = normpath(joinpath(@__DIR__,
     env = [joinpath(String(d), name)
            for d in split(get(ENV, "SYNTH_TRUTH_DIR", ""), ':'; keepempty = false)]
     [normpath(c) for c in vcat(env,
-        [joinpath(root, "data", name),
+        [joinpath(@__DIR__, "fixtures", name),
+         joinpath(root, "data", name),
          joinpath(root, "..", "synthetics", "outputs", "HYP_SYNTH", name)])]
 end

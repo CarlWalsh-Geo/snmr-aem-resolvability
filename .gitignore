@@ -46,3 +46,10 @@ figures/report_*.html
 figures/report_*.json
 figures/*_report.html
 figures/*_report.json
+
+# THE COMMITTED TEST FIXTURES, and nothing else under *.jld2. Two synthetic
+# reference truths, 133 KB, so a clean clone and CI can run the three tests
+# that compare a number against a stored one. Before 2 Dec 2026 CI reported
+# 192 of 192 green while skipping every one of them. A narrow exception on
+# purpose: data/ and the run outputs stay ignored wholesale.
+!test/fixtures/*.jld2
