@@ -162,7 +162,10 @@ end
             # Added 1 Dec 2026 with the --config guard. Spawns two short
             # julia processes; both exit during argument handling, so it
             # needs no ensembles and no truth.
-            ("report config guard", "test_report_config.jl",  String[]))
+            ("report config guard", "test_report_config.jl",  String[]),
+            # Added 1 Dec 2026. Pure function, real fixtures from the gate of
+            # record and from re-pricing its two one-rung nodes; no artefacts.
+            ("gate node states",  "test_gate_states.jl",     String[]))
         f = joinpath(@__DIR__, script)
         # A bare *.jld2 name goes through the resolver; anything with a
         # separator is a literal path relative to the repository root.

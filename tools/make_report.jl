@@ -1196,24 +1196,16 @@ gate_ob     = [onbound(nodes[c].model, mbounds) for c in Cs]
 # at chi2 4953, 22203, 51168, 96283 and 142264 "indeterminate", which is
 # absurd. The gate's own abandon level is the right line: above 2 x threshold
 # a short price is still a rejection, below it a short price decides nothing.
-const FARLEV = 2 * TABS
+# the cut-off itself comes back from classify_nodes as ST.farlev
+include(joinpath(ROOT, "src", "gate_states.jl")); using .GateStates
 nrungs      = [length(get(G.ladder, c, Dict())) for c in Cs]
-const NFULL = isempty(nrungs) ? 0 : maximum(nrungs)
-"the largest chi2 the lambda^2 ladder buys, over this column's full-ladder nodes"
-const LADDER_WORTH = let drops = Float64[]
-    for (i, c) in enumerate(Cs)
-        nrungs[i] == NFULL || continue
-        r = get(G.ladder, c, Dict())
-        isempty(r) && continue
-        top = maximum(keys(r))                      # the smoothest rung
-        push!(drops, r[top].chi2 - nodes[c].chi2)
-    end
-    isempty(drops) ? 0.0 : maximum(drops)
-end
-gate_short  = [nrungs[i] < NFULL for i in eachindex(Cs)]
-gate_indet  = [gate_short[i] && gate_chi2[i] > TABS && gate_chi2[i] <= FARLEV
-               for i in eachindex(Cs)]
-gate_adm    = [gate_chi2[i] <= TABS for i in eachindex(Cs)]
+smoothest   = [let r = get(G.ladder, c, Dict())
+                   isempty(r) ? NaN : r[maximum(keys(r))].chi2
+               end for c in Cs]
+const LADDER_WORTH = ladder_worth(gate_chi2, nrungs, smoothest)
+const ST    = classify_nodes(gate_chi2, nrungs, TABS)
+const NFULL = ST.nfull
+gate_short, gate_indet, gate_adm = ST.short, ST.indet, ST.adm
 
 @printf("\n  ladder: %d rungs at most; it is worth up to %.2f chi2 on this column's\n",
         NFULL, LADDER_WORTH)
@@ -1228,7 +1220,7 @@ let ns = findall(gate_short)
                     Cs[i], nrungs[i], NFULL, gate_chi2[i],
                     gate_adm[i]   ? "admissible on these rungs alone" :
                     gate_indet[i] ? "INDETERMINATE -- an upper bound between " *
-                                    "$(round(TABS, digits=2)) and $(round(FARLEV, digits=2)) " *
+                                    "$(round(TABS, digits=2)) and $(round(ST.farlev, digits=2)) " *
                                     "decides nothing; the ladder is worth up to " *
                                     "$(round(LADDER_WORTH, digits=2)) on this column" :
                                     "rejected -- above 2x threshold, which is the gate's " *
