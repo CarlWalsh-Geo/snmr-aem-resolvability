@@ -99,7 +99,33 @@ function truth_window_fine(path, a, b)
     sum(sb[i]*dz for i in eachindex(z) if a <= z[i] < b)
 end
 const SENSF   = abspath_rel(arg("sens", "gate_check/results/sensdepth_3P.jld2"))
-const CFGF    = abspath_rel(arg("config", "configs/synth_3P.toml"))
+# The petrophysics config. The default is a SYNTHETIC column, which is right
+# for the four paper columns and wrong for every field site, so --notruth has
+# to name one. It was defaulting silently: the Mulan32 and UD42 pages quoted
+# Murray Basin porosity, cementation and clay ceilings, and the salinity the
+# reader slides to is (sigma_bulk - clay) / theta^m * mg_per_sm, so three of
+# the four numbers in that expression came from the wrong basin. Nothing on
+# the page said so -- pet.src was written into the data blob and never
+# rendered.
+const CFGF    = let d = "configs/synth_3P.toml"
+    if NOTRUTH && !haskey(ARG, "config")
+        error("""
+            --notruth needs --config <site toml>.
+
+            The petrophysics default is $d, a synthetic Murray Basin column:
+            porosity range, cementation exponent, mg/L per S/m and the clay
+            ceiling all come from it, and they set the salinity and clay
+            numbers the page quotes. For a field site they are the wrong
+            basin, and the page gives no sign of it.
+
+            There is no usable default here. Either pass a config for the
+            survey, or pass --config $d deliberately -- the page now names
+            its petrophysics source in the provenance line, so an explicit
+            synthetic config is visible to a reader instead of silent.
+            """)
+    end
+    abspath_rel(arg("config", d))
+end
 const SMOOTHF = abspath_rel(arg("smooth", "gate_check/results/smooth_3P_sed.jld2"))
 const DLIM    = arg("depthlimit", "")
 const SMRDATA = arg("smrdata", "data/smr_data_murray3PT.jld2")
@@ -1194,6 +1220,9 @@ function js_payload()
                                 basename(AEMDRAWS)), ",")
     print(io, "sens:", SENS === nothing ? "null" :
         string("{z:", jnum(SENS.z), ",frac:", jnum(SENS.frac), "}"), ",")
+    # the page needs to know it is a field page, to flag a synthetic
+    # petrophysics config in the provenance line
+    print(io, "notruth:", NOTRUTH ? "true" : "false", ",")
     print(io, "pet:{mgl:", jnum(PET.mgl), ",phi:", jarr(PET.phi), ",m:", jarr(PET.m),
           ",scmax:", jnum(PET.scmax), ",c0:", jnum(PET.c0), ",phiref:", jnum(PET.phiref),
           ",cp:", jarr(PET.cp), ",src:", jstr(PET.src), "},")
@@ -3091,7 +3120,13 @@ document.getElementById('prov').innerHTML =
   'SNMR '+D.snmr.src+', '+D.snmr.ndraw.toLocaleString()+' draws'+
   (D.snmr.note ? ' <span class="flag">'+D.snmr.note+'</span>' : '')+' &middot; '+
   'gate '+D.gate.src+', '+Math.pow(10,D.mb[0]).toPrecision(2)+'&ndash;'+
-  Math.pow(10,D.mb[1]).toPrecision(2)+' S/m &middot; '+D.gen;
+  Math.pow(10,D.mb[1]).toPrecision(2)+' S/m &middot; '+
+  // which config the porosity, cementation, mg/L per S/m and clay ceiling
+  // came from. Flagged when a field page is quoting a synthetic column.
+  'petrophysics '+D.pet.src+
+  (D.notruth && /^synth_/.test(D.pet.src)
+     ? ' <span class="flag">synthetic column, not this survey</span>' : '')+
+  ' &middot; '+D.gen;
 document.getElementById('n1').textContent=D.aem.ndraw.toLocaleString()+' draws';
 function setTab(which){
   tab2=which;
