@@ -1,0 +1,74 @@
+# test_report_config.jl -- a field report page cannot default its petrophysics
+# to a synthetic column.
+#
+# tools/make_report.jl reads the porosity range, the cementation exponent,
+# mg/L per S/m and the clay ceiling from --config, and --config defaulted to
+# configs/synth_3P.toml. --notruth, which says "this is a field site", did not
+# override that. So the Mulan32 and UD42 pages were built quoting Murray Basin
+# petrophysics; the salinity the page shows is
+# (sigma_bulk - clay) / theta^m * mg_per_sm, so three of its four terms were
+# from the wrong basin, and nothing on the page said so.
+#
+# Two assertions, run as subprocesses because the guard is an error() at load
+# time and the script is not a module:
+#
+#   --notruth without --config must REFUSE, and the message must name --config
+#   --notruth WITH --config must get past that guard
+#
+# The second matters as much as the first: a guard that fires on the legitimate
+# case is worse than no guard, and "it errors" alone cannot tell the two apart.
+# So the second asserts the failure is NOT this one -- it still fails, on the
+# missing ensembles, which is the right place for it to fail.
+#
+# Cheap: both exit during argument handling, before any data is read.
+
+using Test
+
+const MR = joinpath(ROOT, "tools", "make_report.jl")
+
+if !isfile(MR)
+    @info "SKIPPED: tools/make_report.jl not present"
+else
+    # the geometry check comes FIRST in the script, so these three have to be
+    # present or the run stops before reaching the config guard and the test
+    # would pass for the wrong reason
+    geom = ["--notruth", "--loopside", "100.0", "--incdeg", "-50.0",
+            "--bet", "5.0e-5", "--out",
+            joinpath(mktempdir(), "unwritten.html")]
+
+    function run_report(extra)
+        out = IOBuffer()
+        cmd = Cmd(`$(Base.julia_cmd()) --project=$ROOT $MR $geom $extra`;
+                  dir = ROOT, ignorestatus = true)
+        p = run(pipeline(cmd; stdout = out, stderr = out))
+        (p.exitcode, String(take!(out)))
+    end
+
+    @testset "field page refuses a defaulted petrophysics config" begin
+        code, txt = run_report(String[])
+        @test code != 0
+        @test occursin("--config", txt)
+        # the message has to say WHY, not just name a missing flag
+        @test occursin("synth", txt)
+        # and it must not have got as far as writing anything
+        @test !occursin("standalone document", txt)
+    end
+
+    @testset "an explicitly named config gets past the guard" begin
+        cfg = joinpath(ROOT, "configs", "synth_3P.toml")
+        if !isfile(cfg)
+            @info "SKIPPED: configs/synth_3P.toml not present"
+        else
+            code, txt = run_report(["--config", cfg])
+            # it still fails -- there are no AEM ensembles in a clone -- but
+            # NOT on the config guard
+            @test !occursin("needs --config", txt)
+            # and it failed LATER: it got past argument handling and into the
+            # data. Asserting "Petrophysics from" here would be wrong -- the
+            # AEM pooling at line ~162 runs long before the petrophysics block
+            # at ~1050, so that line is never printed without ensembles, on
+            # either version of the script.
+            @test occursin("AEM ensemble", txt)
+        end
+    end
+end
