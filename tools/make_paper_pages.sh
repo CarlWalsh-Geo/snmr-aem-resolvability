@@ -30,6 +30,12 @@ ROOT=$(pwd)
 
 GATEDIR="gate_check/results/overnight_20261124-221707/validated,gate_check/results/smoothedge_20261125-064415"
 
+# SHARED, not per-column, and passed explicitly for that reason: only
+# sensdepth_2P and sensdepth_3P exist, and all four committed pages recorded
+# the same sensitivity depth, 84.606 m at frac 0.01. Naming it here keeps it a
+# visible choice rather than a 3P default that happens to be right.
+SENS="gate_check/results/sensdepth_3P.jld2"
+
 # col | name | aem run tag | snmr pooled run | window top | window base
 COLUMNS=(
   "3P|Test one|m4c1|3PT_pooled_20261118-145749|7.5|23.5"
@@ -68,7 +74,7 @@ for spec in "${COLUMNS[@]}"; do
   if julia --project=. tools/make_report.jl \
         --col "$col" --name "$name" --force \
         --aem "$aem" --snmr "$snmr" --truth "$truth" --config "$cfg" \
-        --smrdata "$smrdata" --gatedir "$GATEDIR" \
+        --smrdata "$smrdata" --gatedir "$GATEDIR" --sens "$SENS" \
         --top "$top" --base "$base" \
         --out "$out" > "logs/page_${col}.log" 2>&1; then
     printf 'ok  %s KB\n' "$(( $(stat -c%s "$out") / 1024 ))"

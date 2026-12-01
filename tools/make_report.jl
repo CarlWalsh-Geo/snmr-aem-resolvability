@@ -134,6 +134,48 @@ const OUTF    = abspath_rel(arg("out", "figures/report_3P.html"))
 const ZMAX    = parse(Float64, arg("zmax", "100"))
 const WTOP    = parse(Float64, arg("top", "7.5"))
 const WBOT    = parse(Float64, arg("base", "23.5"))
+
+# ---- --col DOES NOT SELECT THE INPUTS ---------------------------------------
+#
+# COL picks the shards inside the gate folder and nothing else -- see its own
+# comment above. TEN other things default to 3P: --aem, --snmr, --truth,
+# --config, --gate, --sens, --smooth, --smrdata, --top, --base. So
+#
+#     --col 2Sv2 --name "Test two, brackish" --out report_2Sv2.html
+#
+# built a page from the 3P ensembles, the 3P truth, the 3P petrophysics and the
+# 3P window, labelled it "Test two, brackish", and exited 0. The four commands
+# in tools/README_report.md were exactly that, and they ran clean for as long
+# as nobody compared the emitted json against the page it replaced.
+#
+# This refuses instead. Asking for a column other than the default while
+# leaving an input at its default is an error naming every flag left behind.
+# Passing a flag explicitly is always allowed -- a deliberate cross-column
+# build is a real thing and this cannot tell it from an accident, so it
+# objects only to the DEFAULT, never to a choice.
+if !NOTRUTH && COL != "3P"
+    left = [f for f in ("aem", "snmr", "truth", "config", "smrdata",
+                        "sens", "top", "base") if !haskey(ARG, f)]
+    # --gate and --smooth only matter when --gatedir has not superseded them;
+    # with a gate run folder both come out of it
+    if !haskey(ARG, "gatedir")
+        haskey(ARG, "gate")   || push!(left, "gate")
+        haskey(ARG, "smooth") || push!(left, "smooth")
+    end
+    isempty(left) || error("""
+        --col $COL, but these are still at their 3P defaults:
+
+            $(join(["--" * f for f in left], " "))
+
+        --col selects the shards inside the gate folder and nothing else. Left
+        like this the page would be built from 3P inputs and labelled $COL,
+        and it would exit 0.
+
+        tools/make_paper_pages.sh holds the per-column flags for the four
+        paper columns. Use it, or pass each flag explicitly -- an explicit
+        value is never objected to, including a deliberate cross-column one.
+        """)
+end
 # NO DEFAULT BADGE. This read "superseded SNMR data, placeholder", which was
 # true of one synthetic run in October and has been stamped on every page
 # built since, including field pages whose SNMR is the current delivery. A
