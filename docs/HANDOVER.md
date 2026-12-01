@@ -16,8 +16,8 @@ document went where the field data already lives.
 /home/symo/Documents/GA/field_archive/HANDOVER_20261202.md
 ```
 
-`152,306 bytes`, `23,703` words, 38 findings in 7 sections.
-SHA-256 `550aa1ab5a02723b026674d851f5c01614f112665611b543521fc05d7d37725c`.
+`153,332 bytes`, `23,858` words, 38 findings in 7 sections.
+SHA-256 `23a85f385fef43bd213a3de13205fa0a46a0fef0fe6d689de543582d7a5f05b3`.
 
 Alongside it in the same folder:
 

@@ -96,6 +96,40 @@ else
         @test !occursin("standalone document", txt)
     end
 
+    @testset "a name that claims the wrong test number is refused" begin
+        # docs/columns.md: 3* is TEST ONE, 2* is TEST TWO, and 3S/2S are the
+        # SALINE CONTROLS of 3P/2P -- so 3S is test ONE's control. The labels
+        # have been swapped three times: 13 Oct 2026 across the figures and
+        # notes, 1 Dec in README_report.md's command block, and 2 Dec in the
+        # pages built from it. The title used to be a free string.
+        full = ["--aem","a","--snmr","b","--truth","c","--config","d",
+                "--smrdata","e","--sens","f","--gatedir","g",
+                "--top","7.5","--base","23.5"]
+        function run_named(col, name)
+            out = IOBuffer()
+            cmd = Cmd(`$(Base.julia_cmd()) --project=$ROOT $MR --col $col
+                       --name $name --force $full --out
+                       $(joinpath(mktempdir(), "unwritten.html"))`;
+                      dir = ROOT, ignorestatus = true)
+            run(pipeline(cmd; stdout = out, stderr = out))
+            String(take!(out))
+        end
+
+        txt = run_named("3S", "Test two")
+        @test occursin("claims test 2 for a test-1 column", txt)
+        # it must quote the convention, not just object
+        @test occursin("docs/columns.md", txt)
+        @test occursin("SALINE CONTROL", txt)
+        @test !occursin("standalone document", txt)
+
+        # the name the committed page of record carries must pass
+        ok = run_named("3S", "Test one saline control (3S), uniform-window gate")
+        @test !occursin("claims test", ok)
+        # and a 2* column claiming test one is refused the other way round
+        rev = run_named("2Pv2", "Test one, brackish")
+        @test occursin("claims test 1 for a test-2 column", rev)
+    end
+
     @testset "an explicit flag is never objected to" begin
         # --gatedir supersedes --gate and --smooth, so naming the other eight
         # is enough to satisfy the guard. It still fails -- the inputs named
