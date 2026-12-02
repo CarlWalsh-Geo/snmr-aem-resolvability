@@ -42,8 +42,14 @@ using JLD2, Statistics, Printf, LinearAlgebra, Random, TOML, SparseArrays
 const HERE = @__DIR__
 const ROOT = normpath(joinpath(HERE, ".."))
 include(joinpath(ROOT, "src", "config.jl")); using .SiteConfig
+include(joinpath(ROOT, "src", "runout.jl")); using .RunOut
 include(joinpath(ROOT, "src", "aem_setup.jl"))
 include(joinpath(ROOT, "src", "occam_core.jl")); using .OccamCore
+# The validated edge search, unit-tested against an injected mock solver in
+# test/test_edgefinder.jl. Stage 4 wraps it rather than carrying a second
+# implementation; the one it used to carry had both of the bugs that module
+# exists to prevent.
+include(joinpath(ROOT, "gate_check", "edgefinder.jl")); using .EdgeFinder
 const SK = HiQGA.transD_GP.SkyTEM1DInversion
 
 const ARG = Dict{String,String}()
@@ -55,6 +61,55 @@ end
 const CFGPATH = get(ARG, "config", "")
 isempty(CFGPATH) && error("usage: stage4_gate_v2.jl --config <path>")
 const NPTS_OVERRIDE = parse(Int, get(ARG, "npts", "0"))
+# --nptsc sizes the COARSE pass on its own. The coarse pass has to find at least
+# two reachable nodes or the fine grid cannot be bracketed, and three nodes
+# spanning 0.001-2 S/m found exactly one on 2P. So a two_pass smoke cannot take
+# its fine node count for both passes; it needs a coarse grid fine enough to
+# land inside the reachable range. Added 20 Nov after that smoke failed.
+const NPTSC_OVERRIDE = parse(Int, get(ARG, "nptsc", "0"))
+# --dexfine sets the FINE grid's spacing directly, in dex, instead of leaving it
+# to fall out of a node count across a reachable range whose width is not known
+# until PASS 1 has run. Asked for on 21 Nov, after 3P's release run put its edge
+# at 0.3399 S against gate_check's 0.4320 S on a 0.1100 dex grid: a coarser warm
+# chain over-reports chi2 near the edge, which the file's own measurement already
+# showed (47.878 at 0.1 dex against 42.943 at 0.05 dex, across the threshold).
+const DEXFINE = parse(Float64, get(ARG, "dexfine", "0"))
+# A FULL 0.05 dex grid over a 1.5 dex reachable range is 32 nodes against 15,
+# and 3P's own timings put that near 22 h for one column before two contend.
+# Ruled 21 Nov: keep the 15-node grid and refine to --refinedex only within
+# --refinehalf of each edge the first bisection finds, then bisect again on the
+# enriched set. Both default off, so nothing changes unless they are passed.
+const REFINEDEX  = parse(Float64, get(ARG, "refinedex", "0"))
+const REFINEHALF = parse(Float64, get(ARG, "refinehalf", "0.3"))
+# A SMOKE MUST NAME ITS OWN OUTPUT DIRECTORY, under a scratch path. On 20 Nov a
+# three-node smoke launched with --config configs/synth_2P.toml inherited that
+# config's output directory and, finishing after the production run, overwrote
+# an eleven-hour result. Node counts are what make a run a smoke, so they are
+# what triggers the requirement.
+const OUTDIR_OVERRIDE = get(ARG, "outdir", "")
+if (NPTS_OVERRIDE > 0 || NPTSC_OVERRIDE > 0)
+    isempty(OUTDIR_OVERRIDE) && error("""
+        --npts/--nptsc make this a SMOKE, and a smoke must not write where a
+        production run writes. Pass --outdir <path containing "scratch">.""")
+    occursin("scratch", OUTDIR_OVERRIDE) || error("""
+        --outdir must be under a scratch path, got: $OUTDIR_OVERRIDE
+        A smoke's output never belongs beside a result.""")
+end
+
+# THE RELEASE LAMBDA-SQUARED SET IS FIXED, both sweep directions. Decided during
+# validation and in the record; it is NOT a ladder built around lambda-hat.
+#
+# The band is the MINIMUM chi2 over the set subject to the forced conductance, so
+# heavier smoothing can only narrow it -- a larger lambda2 cannot reach a lower
+# misfit at a given conductance. The validated edges were found at the light end:
+# on 2P the winning solve at 6.3697 S was a cold start at lambda2 = 0.01.
+#
+# A lambda-hat ladder got this wrong on 18 Nov. With lambda-hat = 100 on 2P the
+# ladder was {10, 100, 1000}, which never tries lambda2 below 10, and the upper
+# edge came out at 5.8863 S against the validated 6.3697-7.1469 S -- 0.034 dex
+# low, from a set that shared only one value with the validated one. lambda-hat
+# belongs to the evidence calculation, not to the band.
+const LAM_SET = [0.01, 0.1]
 # Tier F reuses lambda-hat from tier P: the ladder is 7 unconstrained solves per
 # realisation and it is selecting a prior weight for the SAME column under a
 # different NOISE realisation, which is not a thing the noise should move.
@@ -90,7 +145,12 @@ function main()
     cfg  = SiteConfig.resolve(CFGPATH)
     info = SiteConfig.assertvalid(cfg; root = ROOT)
     d, g, pr, hy, out = cfg["data"], cfg["gate"], cfg["priors"], cfg["hypothesis"], cfg["output"]
-    odir = joinpath(ROOT, out["dir"])
+    # Every run gets its own folder and nothing is overwritten; the flat
+    # path below becomes a pointer to the newest run. Ruling of 21 Nov 2026.
+    obase = isempty(OUTDIR_OVERRIDE) ? joinpath(ROOT, out["dir"]) :
+            (isabspath(OUTDIR_OVERRIDE) ? OUTDIR_OVERRIDE : joinpath(ROOT, OUTDIR_OVERRIDE))
+    mkpath(obase)
+    odir  = RunOut.run_dir(obase, "stage4", cfg["name"])
 
     @printf("Stage 4 -- gate.  site %s  (%s)\n", cfg["name"], cfg["label"])
     @printf("  lineage: column %s, parent %s, role %s\n",
@@ -108,7 +168,29 @@ function main()
     Pof(l2) = (M = l2 .* RtR; M[diagind(M)] .+= l2 * BETA2; Symmetric(M))
 
     # ---- the window, from STAGE 3 -------------------------------------
+    # The window comes from Stage 3. --top/--base override it, and exist for ONE
+    # purpose: the acceptance test must force conductance over the window its
+    # target numbers were established on. Stage 3's window is not stable under a
+    # change upstream -- the water criterion is saturated on these columns, so the
+    # window comes from a tie-break among windows the data cannot separate, and
+    # the 18 Nov SNMR fix plus eight pooled ensembles moved it from 7.50-23.50 to
+    # 9.25-25.25 m on 3P and 17.50-33.50 to 16.75-32.75 m on 2P. Comparing a band
+    # forced over one window against targets established on another compares two
+    # different problems.
+    #
+    # The source is RECORDED in the output and the acceptance test asserts the
+    # window it got, so a production run cannot accidentally satisfy the test and
+    # an accepted run cannot be mistaken for production.
+    wsrc = "stage3"
     wtop = Float64(S3["fixed_window"].top); wbot = Float64(S3["fixed_window"].base)
+    if haskey(ARG, "top") || haskey(ARG, "base")
+        haskey(ARG, "top") && haskey(ARG, "base") ||
+            error("--top and --base must be given together")
+        wtop = parse(Float64, ARG["top"]); wbot = parse(Float64, ARG["base"])
+        wsrc = "override"
+        @printf("\n  WINDOW OVERRIDDEN: %.2f-%.2f m (Stage 3 selected %.2f-%.2f m)\n",
+                wtop, wbot, Float64(S3["fixed_window"].top), Float64(S3["fixed_window"].base))
+    end
     celltop = vcat(0.0, collect(Float64, zall)[1:end-1]); cellbot = collect(Float64, zall)
     ov = [max(0.0, min(cellbot[i], wbot) - max(celltop[i], wtop)) for i in 1:n]
     fixidx = findall(>(1e-9), ov)
@@ -165,7 +247,12 @@ function main()
 
     # ---- the conductance grid ------------------------------------------
     sb = Float64.(g["sigma_bounds"])
-    mode = get(g, "grid_mode", "single_pass")
+    # the clamp in MODEL space (log10 sigma), which is what a stored model is in
+    sb_log = (log10(sb[1]), log10(sb[2]))
+    # --grid overrides the config, for the launcher's smoke only: a three-node
+    # single pass exercises every sweep, both edge searches and every save path
+    # in a couple of minutes. Production takes the config's value.
+    mode = get(ARG, "grid", get(g, "grid_mode", "single_pass"))
 
     function logdets(H, P, m)
         a = zeros(n); a[fixidx] .= log(10) .* (10 .^ m[fixidx]) .* dzeff[fixidx]
@@ -180,6 +267,12 @@ function main()
         chis = fill(NaN, NP); phis = fill(NaN, NP)
         ldH = fill(NaN, NP); ldP = fill(NaN, NP)
         nb = zeros(Int, NP); good = falses(NP); cres = fill(NaN, NP)
+        # THE WINNING MODEL AT EACH NODE. Stage 4 stored misfits and diagnostics
+        # but no model vector, so the gate-models panel could not be built from a
+        # release-path output at all -- synthetic or field -- and only the
+        # gate_check drivers' own `models` key made the published figure
+        # possible. The model is already computed here; it was simply discarded.
+        ms = [Float64[] for _ in 1:NP]
         warm = copy(mref); t0 = time()
         for (i, C) in enumerate(Cgv)
             m, chi, H, nf = occam(aem, warm, m0, R, ndata; fixidx = fixidx, fixval = C,
@@ -191,22 +284,55 @@ function main()
                                         beta2 = BETA2, withH = true, info = true)
                 nf2.phi < nf.phi && ((m, chi, H, nf) = (m2, c2, H2, nf2))
             end
+            # Independent check of the forced quantity. nf.conres is occam own
+            # |gcond(m) - fixval|/fixval, so it is already computed from the
+            # returned model; recomputing it HERE, from the caller own dzeff
+            # and fixidx, means a future change to gcond, or a dz mismatch
+            # between caller and solver, cannot pass silently. 17 Nov: a driver
+            # that checked neither reported a chi2 at a conductance 13x off the
+            # one it named, with settled = true and a plausible-looking misfit.
+            Cach = sum(10.0^m[j] * dzeff[j] for j in fixidx)
+            relc = abs(Cach - C) / C
+            (relc < 1e-8) == (nf.conres < 1e-8) || error("""
+                stage 4 gate: occam constraint residual and an independent
+                recomputation disagree at forced conductance C = $C S.
+                  occam conres  = $(nf.conres)
+                  recomputed    = $relc  (achieved $Cach S)
+                The forced quantity is not what it is reported to be. Stop.""")
+
             chis[i] = chi; phis[i] = nf.phi; nb[i] = nf.nbound; cres[i] = nf.conres
             if laplace
                 ldH[i], ldP[i] = logdets(H, Pof(l2), m)
             end
-            good[i] = nf.nbound == 0 && nf.conres < 1e-8 && nf.settled
+            # RULED 17 Nov: admissibility is the CONSTRAINT and CONVERGENCE, not
+            # bound occupancy. A cell on a stated bound is admissible; the bounds
+            # are inclusive. nbound is recorded per node and never gates.
+            #
+            # The retired `nf.nbound == 0` term was not merely reported: it NaN'd
+            # nodes out of the band and, in two-pass mode, set the bracket of the
+            # fine grid. On 3P it moved the band from 0.0506-0.4320 S to
+            # 0.1426-0.1795 S and put the truth at 0.2063 S outside it, while the
+            # nodes it dropped sat at chi2 25.3-28.9 against a threshold of 45.84.
+            good[i] = nf.conres < 1e-8 && nf.settled
+            ms[i] = copy(m)
             warm = copy(m)
             print("\r    $(tag)lambda2 $(round(l2,sigdigits=3)): $i/$NP good $(count(good))   "); flush(stdout)
         end
         println()
         @printf("    %.0f s, %d/%d admissible, %d on a bound\n",
                 time()-t0, count(good), NP, count(nb .> 0))
-        (chi2 = chis, phi = phis, ldH = ldH, ldP = ldP, nbound = nb, good = good, conres = cres)
+        (chi2 = chis, phi = phis, ldH = ldH, ldP = ldP, nbound = nb, good = good,
+         conres = cres, models = ms)
     end
     local lt, Cg, coarse_step, coarse_info
     if mode == "two_pass"
-        NC = Int(g["n_nodes_coarse"]); NF = Int(g["n_nodes_fine"])
+        # --npts drives BOTH passes, so the smoke can run two_pass end to end.
+        # Until 20 Nov the override applied to single_pass only, every smoke
+        # therefore ran single_pass, and the two_pass save path was never
+        # exercised -- which is how SW[lhat] survived to kill two production runs.
+        NC = NPTSC_OVERRIDE > 0 ? NPTSC_OVERRIDE :
+             NPTS_OVERRIDE  > 0 ? NPTS_OVERRIDE  : Int(g["n_nodes_coarse"])
+        NF = NPTS_OVERRIDE  > 0 ? NPTS_OVERRIDE  : Int(g["n_nodes_fine"])
         ltc = collect(range(log10(sb[1]), log10(sb[2]), length = NC))
         Cgc = (10 .^ ltc) .* thick
         coarse_step = ltc[2] - ltc[1]
@@ -226,6 +352,12 @@ function main()
             the model bounds, or the coarse grid is too sparse to land inside the
             reachable range -- raise [gate].n_nodes_coarse and re-run.""")
         lo_i, hi_i = first(reach), last(reach)
+        if DEXFINE > 0
+            span = ltc[hi_i] - ltc[lo_i]
+            NF = max(3, round(Int, span / DEXFINE) + 1)
+            @printf("\n  --dexfine %.4f over a %.4f dex reachable range -> %d fine nodes\n",
+                    DEXFINE, span, NF)
+        end
         lt = collect(range(ltc[lo_i], ltc[hi_i], length = NF))
         Cg = (10 .^ lt) .* thick
         coarse_info = (ltc = ltc, chi2 = SC.chi2, nbound = SC.nbound,
@@ -247,7 +379,100 @@ function main()
 
     println("\nsweeping conductance")
     SW = Dict{Float64,Any}()
-    for l2 in (lhat/10, lhat, lhat*10); SW[l2] = sweep(l2, lt, Cg); end
+    # Per node, keep whichever (direction, lambda2) reached the lower ADMISSIBLE
+    # chi2 -- that is what "min chi2 over the set" means, and a warm chain
+    # arriving from the other side regularly finds a different local minimum.
+    revsw(S) = (chi2 = reverse(S.chi2), phi = reverse(S.phi), ldH = reverse(S.ldH),
+                ldP = reverse(S.ldP), nbound = reverse(S.nbound),
+                good = reverse(S.good), conres = reverse(S.conres),
+                models = reverse(S.models))
+    # `local nn`, NOT `n`. A nested function assigning to a name that is a local
+    # of the ENCLOSING function assigns to that outer local -- Julia closures
+    # share the binding. Writing `n = length(A.chi2)` here silently overwrote
+    # main's `n`, the cell count, with the NODE count, and the next logdets call
+    # did `zeros(3)[fixidx]` and threw a BoundsError 48 minutes into the smoke.
+    # Same family as the soft-scope traps already on record, and the reason the
+    # smoke exists.
+    function best_of(A, B)
+        local nn = length(A.chi2)
+        pick = [(B.good[i] && (!A.good[i] || B.chi2[i] < A.chi2[i])) for i in 1:nn]
+        sel(a, b) = [pick[i] ? b[i] : a[i] for i in 1:nn]
+        (chi2 = sel(A.chi2, B.chi2), phi = sel(A.phi, B.phi),
+         ldH = sel(A.ldH, B.ldH), ldP = sel(A.ldP, B.ldP),
+         nbound = sel(A.nbound, B.nbound), good = sel(A.good, B.good),
+         conres = sel(A.conres, B.conres), models = sel(A.models, B.models))
+    end
+    n == length(aem.ρ) - 1 || error("the cell count n was clobbered: $n")
+    # A sweep is about an hour. Everything solved is written after each one, so
+    # a failure anywhere later costs minutes, not a day. 2P died at the very
+    # last line of a five-hour run on 19 Nov and saved nothing.
+    ckpt = joinpath(odir, "stage4_$(cfg["name"])_checkpoint.jld2")
+    for l2 in LAM_SET
+        fwd = sweep(l2, lt, Cg; tag = "fwd ")
+        bwd = sweep(l2, reverse(lt), reverse(Cg); laplace = false, tag = "bwd ")
+        SW[l2] = best_of(fwd, revsw(bwd))
+        jldsave(ckpt; lt = lt, Cg = Cg, grid_mode = mode, lam_set = LAM_SET,
+                done = collect(keys(SW)), thick = thick, ndata = ndata,
+                chiref = chiref, window = (top = wtop, base = wbot),
+                sweeps = Dict(string(k) => v for (k, v) in SW))
+        @printf("    checkpoint: %d of %d lambda2 written to %s\n",
+                length(SW), length(LAM_SET), relpath(ckpt, ROOT))
+    end
+    SWMIN = reduce(best_of, [SW[l2] for l2 in LAM_SET])
+
+    # ---- refine the grid near each edge ---------------------------------
+    # A provisional edge is a sign change in admissibility along the solved
+    # grid. Around each one, nodes are inserted at REFINEDEX spacing out to
+    # REFINEHALF either side, swept at every lambda2 in both directions like
+    # the rest, and merged in. The bisection that follows then starts from a
+    # fine grid where it matters and a coarse one where it does not, which is
+    # the whole reason the edge moved between gate_check and the release path.
+    refine_added = 0; refine_nodes = Float64[]
+    if REFINEDEX > 0
+        gd = SWMIN.good
+        cross = Float64[]
+        for i in 1:(length(gd)-1)
+            gd[i] != gd[i+1] && push!(cross, (lt[i] + lt[i+1]) / 2)
+        end
+        want = Float64[]
+        for xc in cross, x in (xc - REFINEHALF):REFINEDEX:(xc + REFINEHALF)
+            (x >= lt[1] - 1e-9 && x <= lt[end] + 1e-9) || continue
+            any(abs(x - e) < REFINEDEX/2 for e in vcat(lt, want)) && continue
+            push!(want, x)
+        end
+        sort!(want)
+        @printf("\n  REFINEMENT: %d provisional edge(s) at %s dex; %d new nodes at %.4f dex spacing, +/- %.2f dex\n",
+                length(cross), isempty(cross) ? "none" :
+                join([@sprintf("%.4f", c) for c in cross], ", "), length(want), REFINEDEX, REFINEHALF)
+        if !isempty(want)
+            Cw = (10 .^ want) .* thick
+            SWR = Dict{Float64,Any}()
+            for l2 in LAM_SET
+                f = sweep(l2, want, Cw; tag = "refine fwd ")
+                b = sweep(l2, reverse(want), reverse(Cw); laplace = false, tag = "refine bwd ")
+                SWR[l2] = best_of(f, revsw(b))
+            end
+            RMIN = reduce(best_of, [SWR[l2] for l2 in LAM_SET])
+            # merge, keeping the grid sorted in lt
+            allt = vcat(lt, want); ord = sortperm(allt)
+            mrg(a, b) = vcat(a, b)[ord]   # NOT `cat`: that is Base's, and shadowing it here
+                                          # would reach every later call in this scope
+            SWMIN = (chi2 = mrg(SWMIN.chi2, RMIN.chi2), phi = mrg(SWMIN.phi, RMIN.phi),
+                     ldH = mrg(SWMIN.ldH, RMIN.ldH), ldP = mrg(SWMIN.ldP, RMIN.ldP),
+                     nbound = mrg(SWMIN.nbound, RMIN.nbound), good = mrg(SWMIN.good, RMIN.good),
+                     conres = mrg(SWMIN.conres, RMIN.conres), models = mrg(SWMIN.models, RMIN.models))
+            for l2 in LAM_SET
+                A, B = SW[l2], SWR[l2]
+                SW[l2] = (chi2 = mrg(A.chi2, B.chi2), phi = mrg(A.phi, B.phi),
+                          ldH = mrg(A.ldH, B.ldH), ldP = mrg(A.ldP, B.ldP),
+                          nbound = mrg(A.nbound, B.nbound), good = mrg(A.good, B.good),
+                          conres = mrg(A.conres, B.conres), models = mrg(A.models, B.models))
+            end
+            lt = allt[ord]; Cg = (10 .^ lt) .* thick
+            refine_added = length(want); refine_nodes = want
+            @printf("  grid now %d nodes, %.4f to %.4f dex\n", length(lt), lt[1], lt[end])
+        end
+    end
 
     # ---- band edges by TRUE BISECTION ----------------------------------
     # Each step solves the constrained problem at a new C rather than
@@ -256,72 +481,216 @@ function main()
     # it crosses N + delta_chi2. An edge that bisection cannot bracket inside
     # the fine grid is OPEN, and under the two-pass grid it is open by at least
     # one coarse step -- which is the error tier F exists to catch.
-    l2prof = minimum(collect(keys(SW)))
+    l2prof = minimum(LAM_SET)      # recorded for provenance only; see LAM_SET
     target = ndata + Float64(g["band"]["delta_chi2"])
     etol = Float64(g["band"]["edge_tol"]); emax = Int(g["band"]["edge_max_iter"])
-    function chi2_at(C, l2)
-        m, chi, _H, nf = occam(aem, mref, m0, R, ndata; fixidx = fixidx, fixval = C,
-                               mode = :map, ctype = :cond, dz = dzeff, lambda2 = l2,
-                               beta2 = BETA2, withH = false, info = true)
-        ok = nf.nbound == 0 && nf.conres < 1e-8 && nf.settled
-        (chi, ok)
-    end
-    function bisect_edge(l2, from_left)
-        SWp = SW[l2]; chis = copy(SWp.chi2); chis[.!SWp.good] .= NaN
-        inside = findall(i -> isfinite(chis[i]) && chis[i] <= target, eachindex(chis))
-        isempty(inside) && return (NaN, true, 0)
-        i = from_left ? minimum(inside) : maximum(inside)
-        # already at the grid end -> open, nothing to bisect
-        (from_left && i == 1) && return (lt[1], true, 0)
-        (!from_left && i == length(lt)) && return (lt[end], true, 0)
-        a, b = from_left ? (lt[i-1], lt[i]) : (lt[i], lt[i+1])   # a outside, b inside
-        n = 0
-        while abs(b - a) > etol && n < emax
-            mid = (a + b)/2; C = 10^mid * thick
-            chi, ok = chi2_at(C, l2); n += 1
-            (ok && chi <= target) ? (b = mid) : (a = mid)
+    """
+    Lowest admissible chi2 at C over the WHOLE fixed set -- the band's definition.
+
+    WARM-STARTED from `from`. EdgeFinder's contract is that `solvefn(x, from)`
+    returns a lower chi2 the closer `from` is to x's own answer, and bisection is
+    used instead of a grid precisely because of that continuation. Starting every
+    solve from `mref` instead, as this did, discards it: at lambda2 = 0.01 a cold
+    solve costs about 330 s against roughly 70 s at lambda2 = 10, so four edges
+    would have run into days. Returns the winning model so the next step can
+    continue from it.
+    """
+    function chi2_at(C, from = mref)
+        best = Inf; anyok = false; bestm = from
+        for l2 in LAM_SET
+            mm, chi, _H, nf = occam(aem, from, m0, R, ndata; fixidx = fixidx, fixval = C,
+                                    mode = :map, ctype = :cond, dz = dzeff, lambda2 = l2,
+                                    beta2 = BETA2, withH = false, info = true)
+            ok = nf.conres < 1e-8 && nf.settled      # see the ruling above
+            if ok && chi < best
+                best = chi; anyok = true; bestm = mm
+            end
         end
-        ((a + b)/2, false, n)
+        (best, anyok, bestm)
     end
-    @printf("\nband edges by bisection at lambda2 = %.4g (target chi2 = %.2f)\n", l2prof, target)
-    (elo, open_lo, nlo) = bisect_edge(l2prof, true)
-    (ehi, open_hi, nhi) = bisect_edge(l2prof, false)
-    @printf("  lower edge sigma_eff %.5g S/m  %s  (%d solves)\n",
-            isfinite(elo) ? 10^elo : NaN, open_lo ? "OPEN" : "closed", nlo)
-    @printf("  upper edge sigma_eff %.5g S/m  %s  (%d solves)\n",
-            isfinite(ehi) ? 10^ehi : NaN, open_hi ? "OPEN" : "closed", nhi)
-
-    # ---- assert the fine grid's end nodes are interior -----------------
-    # The fine grid was bracketed by coarse nodes already shown to be
-    # interior, so its ends must be too. If they are not, the bracket is wrong
-    # and the band computed inside it cannot be trusted.
-    if mode == "two_pass"
-        SWh = SW[lhat]
-        ends_ok = SWh.good[1] && SWh.good[end]
-        @printf("\n  fine-grid end nodes interior at lambda-hat: first %s, last %s  -> %s\n",
-                SWh.good[1] ? "yes" : "NO", SWh.good[end] ? "yes" : "NO",
-                ends_ok ? "ASSERTION PASSES" : "ASSERTION FAILS")
-        ends_ok || @warn """The fine grid's end nodes are not interior although they
-            sit on coarse nodes that were. The bracket is unreliable for this column;
-            treat its band edges as OPEN and widen n_nodes_coarse."""
+    # THE SEARCH IS THE VALIDATED MODULE, not a second implementation.
+    #
+    # What stood here was Stage 4's own bisection, and it carried both of the
+    # bugs gate_check/edgefinder.jl was written to prevent: it moved the bracket
+    # from the midpoint's status alone and never re-established it from the
+    # solved set, and it had no chi2 convergence test at all -- it ran to a
+    # tolerance on position or to an iteration cap. EdgeFinder re-establishes
+    # the bracket every refinement, asserts it valid before computing an edge,
+    # requires a node to settle against ITSELF rather than against whichever
+    # node currently bounds the bracket, and is unit-tested against an injected
+    # mock solver in test/test_edgefinder.jl. It is now the only search; the old
+    # one is deleted rather than left selectable.
+    function edge_via_module(l2, upper::Bool, thr::Float64; budget = 0)
+        SWp = SWMIN            # per-node minimum over the fixed set, both directions
+        # the already-solved grid, as EdgeFinder's S: abscissa -> (chi, m)
+        S = Dict{Float64,Any}()
+        for i in eachindex(lt)
+            SWp.good[i] && isfinite(SWp.chi2[i]) &&
+                (S[lt[i]] = (chi = SWp.chi2[i], m = mref))   # thr applied by EdgeFinder
+            # mref is the only model the sweep kept per node; the first solve at
+            # a new abscissa therefore starts cold and every later one continues
+            # from its neighbour, which is what the continuation needs.
+        end
+        length(S) >= 2 || return (edge = NaN, converged = false, state = "no solved nodes",
+                                  nsolves = 0)
+        solvefn = (x, from) -> begin
+            chi, ok, mm = chi2_at(10^x * thick, from)
+            (chi = ok ? chi : Inf, m = mm)
+        end
+        # THE LOWER EDGE IS NOT AN ACCEPTANCE CRITERION, so its search is capped
+        # rather than driven to convergence: on 2P it spent 37 solves extending a
+        # lost bracket toward the floor. maxref 4 and max_extend 3 keep it near
+        # 15 solves, and the state is reported instead of chased.
+        mref_n, mext = budget > 0 ? (4, 3) : (emax, 6)
+        if upper
+            r = EdgeFinder.bisect_edge(S, solvefn, thr;
+                                       dex_tol = etol, maxref = mref_n, max_extend = mext)
+        else
+            # EdgeFinder locates an UPPER crossing, so the lower edge is found by
+            # reflecting the abscissa: a decreasing crossing becomes increasing.
+            Sr = Dict(-k => v for (k, v) in S)
+            solvefnr = (x, from) -> solvefn(-x, from)
+            rr = EdgeFinder.bisect_edge(Sr, solvefnr, thr;
+                                        dex_tol = etol, maxref = mref_n, max_extend = mext)
+            r = (edge = isfinite(rr.edge) ? -rr.edge : NaN, converged = rr.converged,
+                 state = rr.state, nsolves = rr.nsolves)
+        end
+        (edge = r.edge, converged = r.converged, state = r.state, nsolves = r.nsolves)
     end
+    @printf("\nband edges by bisection at lambda2 = %.4g\n", l2prof)
+    @printf("  absolute rule: chi2 <= N + %.2f = %.2f ; relative: chiref + %.2f = %.2f\n",
+            Float64(g["band"]["delta_chi2"]), target,
+            Float64(g["band"]["delta_chi2"]), chiref + Float64(g["band"]["delta_chi2"]))
+    # BOTH RULES, from the same solved grid. The absolute rule (N + delta) drives
+    # the verdict; the relative rule (chiref + delta) is reported beside it, as
+    # agreed, so the two can be compared without a second run.
+    target_rel = chiref + Float64(g["band"]["delta_chi2"])
+    rlo     = edge_via_module(l2prof, false, target;     budget = 15)
+    rhi     = edge_via_module(l2prof, true,  target)
+    rlo_rel = edge_via_module(l2prof, false, target_rel; budget = 15)
+    rhi_rel = edge_via_module(l2prof, true,  target_rel)
 
-    jldsave(joinpath(odir, "stage4_$(cfg["name"]).jld2");
+    """
+    What SET this edge: the data, the search, or a stated limit.
+
+      limit   the edge sits on the grid's end, which is a model bound, so the
+              limit is what stopped it and not the misfit
+      data    the bisection converged on a crossing
+      search  it neither converged nor reached a bound within its budget
+    """
+    function edgestate(r, atbound)
+        !isfinite(r.edge) && return "none"
+        atbound && return "limit"
+        r.converged ? "data" : "search"
+    end
+    lo_at_bound = isfinite(rlo.edge) && abs(rlo.edge - log10(sb[1])) < 2*etol
+    hi_at_bound = isfinite(rhi.edge) && abs(rhi.edge - log10(sb[2])) < 2*etol
+    lo_kind = edgestate(rlo, lo_at_bound)
+    hi_kind = edgestate(rhi, hi_at_bound)
+    elo, ehi = rlo.edge, rhi.edge
+    open_lo, open_hi = !rlo.converged, !rhi.converged
+    nlo, nhi = rlo.nsolves, rhi.nsolves
+    @printf("  lower edge sigma_eff %.5g S/m  C %.4f S  set by %s [%s]  (%d solves, capped)\n",
+            isfinite(elo) ? 10^elo : NaN, isfinite(elo) ? 10^elo*thick : NaN,
+            uppercase(lo_kind), rlo.state, nlo)
+    @printf("  upper edge sigma_eff %.5g S/m  C %.4f S  set by %s [%s]  (%d solves)\n",
+            isfinite(ehi) ? 10^ehi : NaN, isfinite(ehi) ? 10^ehi*thick : NaN,
+            uppercase(hi_kind), rhi.state, nhi)
+
+    # ---- SAVE, THEN ASSERT ---------------------------------------------
+    # Ruling of 20 Nov: nothing is asserted before the artefact is on disk, and
+    # an assertion that fails marks the file "unverified" rather than discarding
+    # a day of solving. `verified` is written twice: false here, and the real
+    # outcome immediately after the checks run.
+    function writeout(verified, note)
+        RunOut.save_result(joinpath(odir, "stage4_$(cfg["name"]).jld2")) do _p
+        jldsave(_p;
         column = d["column"], parent = get(d,"parent",""), role = info.role,
         window = (top = wtop, base = wbot), thick = thick,
+        window_source = wsrc,
+        window_stage3 = (top = Float64(S3["fixed_window"].top),
+                         base = Float64(S3["fixed_window"].base)),
         fixidx = fixidx, dzeff = dzeff[fixidx], lt = lt, Cg = Cg,
         lambda_hat = lhat, lamgrid = lamgrid, logML = mls, ml_usable = mlok,
         unimodal = unimodal, ndata = ndata, chiref = chiref,
         sweeps = Dict(string(k) => v for (k,v) in SW),
+        # Per-node models over the whole fixed set, both directions -- the
+        # per-node minimum the band is defined on. Without these a release
+        # Stage 4 output cannot produce a gate-models figure.
+        node_models = SWMIN.models,
+        node_chi2 = SWMIN.chi2, node_good = SWMIN.good,
+        # nbound RECOMPUTED from the stored model with the same predicate the
+        # published tables use. The solver's own count has been seen to disagree
+        # with the model beside it -- edges_3P_sed2.jld2 reads 0 at C = 0.0506 S
+        # where its model has three cells on the 0.001 S/m floor -- so the count
+        # that travels with the models is the one derived from them.
+        node_nbound = [isempty(m) ? -1 :
+                       count(x -> x <= sb_log[1] + 1e-9 || x >= sb_log[2] - 1e-9, m)
+                       for m in SWMIN.models],
+        node_nbound_solver = SWMIN.nbound,
         m_prior = collect(info.m_prior), sigma_bounds = sb,
         grid_mode = mode, coarse_step_dex = coarse_step,
+        refine_dex = REFINEDEX, refine_halfwidth = REFINEHALF,
+        refine_added = refine_added, refine_nodes = refine_nodes,
         edge_lo_dex = elo, edge_hi_dex = ehi, edge_lo_open = open_lo, edge_hi_open = open_hi,
+        edge_lo_C = isfinite(elo) ? 10^elo*thick : NaN,
+        edge_hi_C = isfinite(ehi) ? 10^ehi*thick : NaN,
+        edge_lo_state = rlo.state, edge_hi_state = rhi.state,
+        edge_lo_converged = rlo.converged, edge_hi_converged = rhi.converged,
+        target_absolute = target, target_relative = target_rel,
+        edge_lo_C_rel = isfinite(rlo_rel.edge) ? 10^rlo_rel.edge*thick : NaN,
+        edge_hi_C_rel = isfinite(rhi_rel.edge) ? 10^rhi_rel.edge*thick : NaN,
+        edge_lo_rel_converged = rlo_rel.converged,
+        edge_hi_rel_converged = rhi_rel.converged,
+        search = "gate_check/edgefinder.jl EdgeFinder.bisect_edge",
+        lam_set = LAM_SET, lam_hat_unused_for_band = lhat,
+        edge_lo_kind = lo_kind, edge_hi_kind = hi_kind,
         edge_solves = nlo + nhi, edge_profile_lambda2 = l2prof,
         ladder_lambda_hat = ladder_lhat,
         coarse = coarse_info === nothing ? nothing :
                  Dict("ltc"=>coarse_info.ltc, "chi2"=>coarse_info.chi2,
                       "nbound"=>coarse_info.nbound, "good"=>coarse_info.good,
-                      "reach_lo"=>coarse_info.reach_lo, "reach_hi"=>coarse_info.reach_hi))
-    println("\nwrote ", relpath(joinpath(odir, "stage4_$(cfg["name"]).jld2"), ROOT))
+                      "reach_lo"=>coarse_info.reach_lo, "reach_hi"=>coarse_info.reach_hi),
+        verified = verified, verify_note = note)
+        end
+        nothing
+    end
+
+    # ---- assert the fine grid's end nodes are interior -----------------
+    # The fine grid was bracketed by coarse nodes already shown to be interior,
+    # so its ends must be too. If they are not, the bracket is wrong and the
+    # band computed inside it cannot be trusted.
+    #
+    # Asserted on SWMIN, the per-node minimum over the fixed lambda2 set, which
+    # is the rule the band itself is defined on. It used to read SW[lhat], but
+    # PASS 2 never sweeps at lambda-hat: lambda-hat drives PASS 1 only, and the
+    # band uses the fixed set. SW therefore has no such key and the lookup threw
+    # KeyError, killing 2P after five hours and 3P after nine. See DECISIONS.md,
+    # 20 Nov.
+    ok, note = true, "ok"
+    if mode == "two_pass"
+        ok = SWMIN.good[1] && SWMIN.good[end]
+        @printf("\n  fine-grid end nodes admissible over the lambda2 set: first %s, last %s  -> %s\n",
+                SWMIN.good[1] ? "yes" : "NO", SWMIN.good[end] ? "yes" : "NO",
+                ok ? "ASSERTION PASSES" : "ASSERTION FAILS")
+        ok || (note = "fine-grid end nodes not admissible; bracket unreliable, treat edges as OPEN")
+        ok || @warn """The fine grid's end nodes are not admissible although they
+            sit on coarse nodes that were. The bracket is unreliable for this column;
+            treat its band edges as OPEN and widen n_nodes_coarse. The artefact is
+            kept and marked unverified."""
+    end
+    # ONE write, after the check. Until 21 Nov the artefact was written twice --
+    # verified = false, then the outcome -- so that an assertion that THREW could
+    # not lose the run. The assertions no longer throw: they set `ok` and `note`,
+    # which is pure arithmetic on values already in memory. A single write
+    # therefore loses nothing and keeps the rule that a result file is written
+    # once and never over. The sweeps are on disk in the checkpoint regardless.
+    writeout(ok, note)
+    println("\nwrote ", relpath(joinpath(odir, "stage4_$(cfg["name"]).jld2"), ROOT),
+            "  verified = ", ok, ok ? "" : "  [$note]")
+    links = RunOut.publish_run(obase, odir)
+    println("  run folder ", relpath(odir, ROOT), " -- ",
+            length(links), " pointer(s) updated in ", relpath(obase, ROOT))
 end
+
 main()
