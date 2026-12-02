@@ -1,0 +1,217 @@
+# synth_as_field.toml -- the FIELD path, driven by a synthetic column.
+#
+#   julia --project=. tools/synth_to_field.jl --col 2P --out <dir>
+#   FIELD_DATA=<dir> julia --project=. fieldrun/stages/<stage>.jl \
+#       --config fieldrun/config/synth_as_field.toml
+#
+# WHY. fieldrun/ can only be exercised with real deliveries, which are not in
+# this repository and never will be, so test_fieldconfig and test_udf_system
+# skip permanently and every field answer is checked against bore control at
+# best. The synthetic path has truths and a firewall; the field path had
+# nothing to compare against. This config drives the field readers, the field
+# operator and the uniform-window gate with data whose truth is known.
+#
+# Every [aem] number below is the SYNTHETIC column's own geometry, printed by
+# synth_to_field.jl, not UDF's. It is not a SkyTEM 312 and must not be read as
+# one.
+
+[run]
+name   = "synth_as_field"
+sites  = ["SYN_2P"]
+stages = ["aem_occam", "aem_transd", "snmr_transd", "detect", "profile", "gate"]
+mode   = "smoke"        # see the timings below; "full" for the real thing
+#
+# MEASURED, two sites, npar = 2, on a 31 GB 12-core machine:
+#
+#   aem_occam      ~4 min/site     snmr_transd   ~3 min/site (smoke)
+#   aem_transd     ~2 min/site     detect        ~3 min total
+#   profile        ~95 min total   gate          ~25 s total
+#                                  ------------------------------
+#                                  1 h 48 min end to end
+#
+# "smoke" does NOT make this quick, and that is worth knowing before you start
+# it: smoke only shortens the two MCMC stages. `profile` is an Occam solve plus
+# a lambda^2 sweep plus a bisection per band edge, with no Monte Carlo in it to
+# shorten, so it costs the same in both modes and dominates either. A full run
+# is roughly this plus 13 min/site of SNMR trans-D.
+
+# MEMORY, measured on a 31 GB machine: one site is an AEM master plus tempered
+# chains (~6 GB), then an SNMR master plus chains (~6.5 GB). Two concurrent is
+# the ceiling; four exhausted RAM and swap and per-process CPU fell to 12-20%.
+npar       = 2
+minfree_gb = 7
+
+[paths]
+# PLACEHOLDERS. This repository holds no field data, so the input paths name
+# where YOUR copy of the input set lives rather than a copy of it:
+#
+#   export FIELD_DATA=/path/to/field_archive/udf
+#
+# ${VAR} and $VAR are expanded from the environment; an unset variable is an
+# error naming the variable and the key, not a missing-file error. The files
+# the directory must contain are listed in fieldrun/example/README.md, with
+# their SHA-256 sums in fieldrun/example/SHA256SUMS.
+sites       = "${FIELD_DATA}/sites.csv"
+snmr_meta   = "${FIELD_DATA}/snmr_metadata.csv"
+snmr_dir    = "${FIELD_DATA}/snmr"
+aem_sounds  = "${FIELD_DATA}/aem/soundings"
+aem_nav     = "${FIELD_DATA}/aem/nav_clip.parquet"
+aem_system  = "${FIELD_DATA}/aem/system/SYNTH_AEM"   # .des/.dfn/.prj share this stem
+outputs     = "outputs/synth_as_field"
+logs        = "logs/synth_as_field"
+
+[snmr]
+# Vista Clara writes several products per site. The operator's preferred one is
+# the most processed, so this is a preference order, not a filename.
+mat_preference    = ["harmonic_removed_noemi", "noemi", "harmonic_removed", ""]
+min_pulse_moments = 6        # fewer than this and the sounding is rejected
+loop_shape        = "square"
+# loop_side comes from snmr_metadata.csv coil_diameter (100 m here). The square
+# forward takes the HALF-side, which is applied in code -- do not halve it here.
+
+[aem]
+# Which AEM system module the stages load: "skytem" (stages/udf_system.jl) or
+# "xcite" (stages/xcite_system.jl). Absent means "skytem".
+system       = "skytem"
+# From AUS_10087_report.pdf p.33: "a nominal uncertainty of 3% was applied to
+# each datum, as well as the calculated relative uncertainty as provided with
+# the EM data", so sigma_i = |d_i| * sqrt(0.03^2 + RUNC_i^2).
+nominal_unc  = 0.03
+lm_gates     = [9, 25]     # the synthetic has 17 LM gates
+hm_gates     = [16, 40]    # and 25 HM
+# The ramp MUST include the on-time. Dropping it makes late time over-predict
+# by ~50% in conductive ground and is invisible in resistive ground.
+lm_ramp_hold = 1.018e-3    # the synthetic ramp_low end time
+hm_ramp_hold = 15.0e-3
+lowpass_hz   = [300.0e3, 450.0e3]
+tx_area_m2   = 339.8       # pi * r_tx^2, r_tx = 10.40 m
+rx_radius_m  = 13.00
+rx_dz_m      = -2.00
+max_sep_m    = 200.0       # sep_m is 0: the site IS the sounding
+
+# THE SNMR INVERSION GRID, and only that. A reviewer read this section against
+# UDFSystem.build_grid()'s 334.4 m and reasonably concluded the two conflicted.
+# They do not: they are different instruments.
+#
+#   SNMR, this section                      60 cells -> 147.4 m
+#   AEM, UDFSystem.build_grid() defaults    70 cells -> 334.4 m
+#   AEM, the synthetics (src/aem_setup.jl)  65 cells -> 281.6 m
+#
+# AEM sees deeper than SNMR, so its grid is deeper; GA Record 2024/29 caps SMR
+# interpretation at about 90 m. These values match src/prerun_config.jl exactly,
+# which is what puts the East Kimberley, Upper Darling and synthetic posteriors
+# on one grid so the three can be compared without an apples-to-oranges caveat.
+
+# How many post-burn-in trans-D draws go into sigma_draws. 0 keeps every one,
+# which is the default and what this run wants. The old hardcoded 200 kept 10%
+# of UD42's draws and 3% of UD21's for no reason -- the percentile bands are
+# computed before the thinning, and the per-draw kernel path uses only
+# [kernel] n_draws of them.
+retain_draws = 0
+
+[grid]
+nz         = 60
+zstart     = 1.0
+dz         = 1.0
+extendfrac = 1.028          # zbnd[end] = 147.4 m, "bottom about 150 m"
+
+[mcmc]
+nchains    = 4
+tmax       = 2.5            # log-spaced temperature ladder
+# The SNMR stage can have its own ladder. Each key is optional and falls back
+# to the shared nchains / tmax above, and to one chain at T = 1. Leaving them
+# out reproduces the UDF production run.
+#   nchains_snmr      = 7      # chains in the SNMR ladder
+#   nchainsatone_snmr = 2      # how many of them sit at T = 1
+#   tmax_snmr         = 2.5
+#   replicates_snmr   = 4      # independent ladders per kernel draw (default 1),
+#                              # gated on their agreement; see fieldrun/README.md
+# THE TWO TRANS-D STAGES DO NOT SHARE A SAMPLE COUNT, and this file used to
+# give them one. The production run's own outputs record what each used:
+#
+#   aem_td_SMR_UD21.jld2     nsamples = 200001   (12068 s/site, 4 chains)
+#   smr_transd_SMR_UD21.jld2 nsamples = 150001
+#
+# One key served both, so whichever number went in here was wrong for one of
+# them. Worse, it is wrong in a way that hides: the SNMR kernel is built on AEM
+# trans-D draws, so an AEM chain of the wrong length changes the SNMR posterior
+# too, and neither stage says anything is amiss.
+nsamples_aem  = 200001      # AEM trans-D
+nsamples_snmr = 150001      # SNMR trans-D
+burninfrac = 0.5
+save_freq  = 10
+# nensembles was here. It named the same quantity as [kernel] n_draws below --
+# one kernel per ensemble -- with nothing reading either, and two keys for one
+# quantity is how the s_prior_tau disagreement happened. [kernel] n_draws now.
+seed_base  = 20260926       # per-sounding stream = seed_base + hash(site)
+nmin       = 2
+nmax       = 40
+lambda_gp  = [3.0]          # GP correlation length, in depth cells
+delta      = 1e-4
+fbounds    = [0.001, 0.45]  # water content, v/v
+
+[mcmc.smoke]
+# What "mode = smoke" overrides. Both sample counts must be named: there is no
+# shared default to shorten, which is deliberate -- a single key that silently
+# stood for two different stages is what this replaced.
+nsamples_aem  = 2001
+nsamples_snmr = 2001
+nchains  = 2
+kernel_draws = 1
+
+[noise]
+sigma_hat_branch = "fid_residual_per_q"
+s_prior_center   = 1.0      # trust the per-pulse-moment sigma-hat level
+# tau = 2.0, NOT the pre-run's 0.5. Measured (ek_prerun noise_floor.jl): the
+# processed GMR records carry no recoverable noise, so sigma-hat from est_E0_T2
+# is decay-model mismatch and gives a per-moment SHAPE but never a level. At
+# tau = 0.5 the East Kimberley posterior s sat at chi2/N 2.90 against SSC's
+# 1.02 -- the prior too narrow by about 1.7x in sigma. This file said 0.5 while
+# run_smr_transd.jl hardcoded 2.0 and ignored the file; 2.0 is the value every
+# run has actually used.
+s_prior_tau      = 2.0      # log-normal width
+s_sdev           = [0.3]    # Gaussian random walk in ln s
+# s in [1e-2, 1e4], stated as log10 and converted to natural log in the stage.
+# This file said [-2, 2]; the stage ran [-2, 4] and the upper bound is not
+# academic -- the posterior s runs into the tens, so 1e2 would pin it.
+s_bounds_log10   = [-2.0, 4.0]
+
+[kernel]
+# The SNMR kernel is a function of sigma(z), so AEM conductivity uncertainty
+# propagates into it. Each draw gives a different kernel and the pooled
+# posterior marginalises over them rather than conditioning on one.
+#
+# This matters more at UDF than at East Kimberley: the trans-D AEM pins
+# conductance to about +/-15% but POINTWISE conductivity at 20-80 m only to a
+# factor of 4-64, because the response saturates over a thick conductor.
+n_draws = 4
+
+[occam]
+regtype     = "R2"
+w0          = 0.02          # uniform start and reference model
+lam2_log10  = [-1.0, 6.0]
+beta2       = 0.01
+uncertainty = "laplace"     # linearised Cm; bootstrap not run
+
+[detect]
+theta             = 0.10    # v/v
+min_thick_m       = 5.0
+occam_chi2_max    = 1.5
+doi_widthfrac     = 0.6     # primary
+doi_widthfrac_alt = [0.5, 0.7]
+# Integrals, not thresholds. The window integral of theta is far better
+# determined than pointwise theta, and iso-water threshold pairs can move the
+# detection probability from 0.04 to 0.78 on the same data.
+metric = "integral"
+
+[gate]
+thresholds_mgL = [1000, 1500, 3000]
+
+[convergence]
+# Reported per site; a run that fails these is not quotable.
+rhat          = 1.05
+min_ess       = 100
+splithalf_dw  = 0.03        # v/v agreement between split halves
+splithalf_max = 0.20        # |median shift| / p10-p90 width; above this, not converged
+trend_sigma   = 2.0         # misfit-trace stationarity tolerance
+depths_m      = [5.0, 15.0, 30.0, 60.0, 100.0]
