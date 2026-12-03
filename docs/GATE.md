@@ -187,6 +187,42 @@ wrote `verified = false` rather than publishing the band. Unresolved: pass 1
 should sweep the same set the band is defined on, or the coarse range should be
 widened as the warning advises.
 
+## The solver's caps decide admissibility, and that is backwards
+
+`src/occam_core.jl` bounds each `:map` solve by `NSTEPS_MAP = 120` steps and
+`NFEV_MAX = 1500` forward models, and defines
+
+    settled = (nacc >= 1) && (converged || exhausted) && !budget && (nj < nsteps)
+
+A solve that hits either cap is **not settled**. Under `:uniform` the gate's
+admissibility is `good[i] = nf.settled`, so **a conductance is dropped from the
+band when the solver runs out of work, not only when the data reject it.** The
+solver's own comment at `settled` says the chi2 of such a fit "is an upper
+bound" — and an upper bound is exactly the wrong thing to reject on. If a capped
+node's upper bound still clears `N + 3.84` the node is admissible; if it does
+not, nothing follows, because the true minimum may lie below it. The honest
+state is INDETERMINATE, the middle state of the next section, and a boolean
+`good` collapses it.
+
+Measured on the 4 Dec `:cond` run: at `lambda2 = 0.01` every node sat on a
+bound, every one was re-solved from a cold start, and the backward sweep
+reported 4 of 15 admissible — but `node_good`, the per-node best over rungs,
+was 13 of 15, and both exclusions were genuine misfits (chi2 563 and 1572). So
+the best-over-rungs rule rescued the band that time. It will not always.
+
+What the 4 Dec run did NOT record is **why** each node was excluded: the
+artefact carries `node_good` and `node_nbound` but no per-node `settled`,
+`budget` or `capped`. Since 4 Dec the gate logs those for every unsettled node
+(`NOT settled -- budget=... capped=... nfev=...`), so a run can be audited from
+its log. Storing them in the artefact and feeding `gate_states.jl` is the
+right fix; it touches `best_of`, `revsw` and both merge blocks, and was not
+done while a production run was in flight.
+
+Those caps are also most of the run time: one solve is up to 1500 SkyTEM
+forward models, and the edge bisection calls `chi2_at` at every `LAM_SET` rung
+per step. On 4 Dec the coarse pass took 0.45 h, the fine pass 3.6 h, and
+refinement plus edges about 8.5 h of the 13.
+
 ## Three states, not two
 
 A node whose chi2 is an upper bound — cells on a bound, an unsettled solve, or
