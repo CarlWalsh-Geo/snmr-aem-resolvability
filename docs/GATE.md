@@ -17,9 +17,27 @@ For a grid of forced conductances `C`, the window is held at `C`, every cell
 outside it is re-fitted, and the lowest achievable misfit is recorded. Where
 that misfit is small enough, the data cannot reject `C`.
 
-The point of doing it this way is stated in `stages/stage4_gate_v2.jl` and
-worth keeping in the write-up: **nothing here uses a posterior or a prior**, so
-every objection that can be raised about the sampler lands somewhere else.
+**Notation, because two symbols collide.** `C` is a window **conductance**, in
+siemens, and its unit is written `S`. `S` is therefore the unit, never the
+quantity. Conductivity is `sigma`, in `S/m`, and `sigma_eff = C / thick` is the
+uniform conductivity that a window of thickness `thick` must take to hold
+conductance `C`. Where the code writes `Cg` it means the grid of `C` values,
+and `lt` holds `log10(sigma)`, not `C`. Bands are quoted in `S` and widths in
+dex, never in decades or in resistivity.
+
+The point of doing it this way is worth keeping in the write-up, but **not in
+the words the code uses.** `fieldrun/stages/run_aem_profile.jl:29` says
+"NOTHING HERE USES A POSTERIOR OR A PRIOR", and that is overstated — the forced
+problem minimises a MAP objective with a roughness prior `lambda2 ||R m||^2`
+and a reference prior `beta2 ||m - m0||^2`, and `lambda_hat` is chosen by
+Laplace evidence (`laplace = phi_with_prior_det`). Corrected after review,
+4 Dec 2026; an earlier version of this document repeated the claim and
+attributed it to `stages/stage4_gate_v2.jl`, which does not contain it.
+
+The defensible statement: **nothing here draws a sampling ensemble or assigns
+a probability to a model.** Regularisation enters only as a deterministic
+smoothness penalty. So every objection that can be raised about the *sampler*
+lands somewhere else — which is the claim worth making.
 
 ## Where it sits in the workflow
 
@@ -100,11 +118,28 @@ A node is **admissible** when its lowest achievable misfit satisfies
 
     chi2 <= ndata + delta_chi2,    delta_chi2 = 3.84
 
-3.84 is the 95% point of chi2 with one degree of freedom — one forced
-parameter. **The reference is `ndata`, not the achieved minimum.** Referencing
-to an over-fitted unconstrained minimum measures every Delta from the wrong
-floor and excluded the truth on the synthetics; both are printed, the band uses
-`ndata`.
+**Do NOT cite 1-dof profile-likelihood theory for this threshold.** Corrected
+after review, 4 Dec 2026; an earlier version of this document did. Wilks gives
+3.84 as the 95% critical value for `Delta chi2 = chi2(C) - chi2_min`, measured
+from the UNCONSTRAINED minimum. Referencing to `ndata` instead licenses far
+more than 3.84:
+
+| | chi2_min | N | threshold | Delta chi2 allowed |
+|---|---|---|---|---|
+| 2P (synthetic) | 28.459 | 42 | 45.84 | **17.38** |
+| UD42 (field) | 15.029 | 41 | 44.84 | **29.81** |
+
+Describe it plainly instead: an **absolute data-fit threshold**, `chi2/N <= 1.091`
+for N = 42, chosen so that overfitting at the unconstrained minimum cannot
+reject a valid model. That choice has a reason — referencing to an over-fitted
+minimum measures every Delta from the wrong floor and excluded the truth on the
+synthetics — and it is a deliberately conservative one, not a theorem.
+
+**Both thresholds already exist in the code.** `fieldrun/stages/run_aem_profile.jl`
+stores `rlevel_abs = ndata + 3.84` and `rlevel_rel = chi2_ref + 3.84` side by
+side, and the RELATIVE one is the Wilks threshold. This is therefore a choice
+about which to quote, not a missing capability, and the manuscript should say
+which it quotes and why rather than borrow the other's justification.
 
 A node is excluded when `exclude_on_bound = true` and any cell sits on a model
 bound, and when `require_settled = true` and the solve did not settle. In both
@@ -118,8 +153,39 @@ bisection step **solves the forced problem at a new C** rather than
 interpolating between nodes; that is what lets the fine grid be only 15 nodes.
 An edge the bisection cannot bracket inside the fine grid is reported **OPEN**.
 
-Bisection only ever moves an edge outward, so it only ever loosens the
-certification.
+Bisection only ever moves an edge outward, so it only ever loosens the result.
+
+**AND IT RUNS AT ONE lambda2 WHILE THE INTERIOR USES THE WHOLE SET.**
+`l2prof = minimum(LAM_SET)`, and both edges are bisected there while a node's
+admissibility is the minimum over the whole set. So the endpoints — the numbers
+that get quoted — come from a single, least-smooth rung and the interior from
+all of them. Found 4 Dec 2026 and **unresolved**: should the bisection run at
+whichever rung admitted the bracketing node? It is a one-line change and it
+moves the quoted edges.
+
+**Which lambda2 set depends on which gate.** The two-pass gate the workflow
+runs uses the fixed `LAM_SET = [0.01, 0.1]`, so `l2prof = 0.01`; the
+single-pass gate uses `(lambda_hat/10, lambda_hat, lambda_hat*10)`, so
+`l2prof = 10` on 2P. The fixed set is the deliberate choice, and the reason is
+written at its definition: the band is the MINIMUM chi2 over the set at each
+forced C, so heavier smoothing can only narrow it, and the conservative band
+comes from the light end. A `lambda_hat`-anchored ladder was tried on 18 Nov
+2026 and never tries anything below 10; it put 2P's upper edge at 5.8863 S
+against the validated 6.3697 – 7.1469 S, 0.034 dex low. `lambda_hat` belongs to
+the evidence calculation, not to the band.
+
+**But pass 1 does not use that set.** The coarse pass sweeps at `lambda_hat`
+while pass 2 and the band use `LAM_SET`, so the grid is bracketed at one
+damping and priced at another — three to four decades apart on 2P, where
+`lambda_hat = 100`. A coarse node admissible at 100 need not be admissible at
+0.01, because the light solves reach low misfit by running into the
+`sigma_bounds` and are then disqualified. This is what made the 4 Dec run
+unverified: 15 of 15 fine nodes sat on a bound at `lambda2 = 0.01`, the fine
+grid's top node reached chi2 = 1572, the bracket was lost, and both edges fell
+back to extended search (13 and 38 solves). The gate caught this itself and
+wrote `verified = false` rather than publishing the band. Unresolved: pass 1
+should sweep the same set the band is defined on, or the coarse range should be
+widened as the warning advises.
 
 ## Three states, not two
 
@@ -172,12 +238,25 @@ The gate uses `:map` deliberately.
 **1. The noise model may be too generous, and the threshold is absolute.**
 Measured on the 2P production run, `ndata = 42`:
 
-    best achievable chi2 = 28.459   ->   chi2/N = 0.678
+    best achievable chi2 = 28.459   ->   chi2/N          = 0.678
+                                    ->   chi2/(N - p_eff) = 0.918   (p_eff ~ 11)
     lambda2 10:    min chi2/N 0.689,  13 of 15 nodes <= N
     lambda2 1000:  min chi2/N 5.503,   0 of 15 nodes <= N
 
-The best fit is **32% below the stated noise level** and 13 of 15 conductances
-already fit within `N`. The delivery's noise model is
+**The right denominator is `N - p_eff`, not `N`.** A damped least-squares fit
+spends degrees of freedom, and `calibrate_noise_twoterm` itself targets
+`chi2/(N - p_eff) = 1`, not `chi2/N = 1`. On this column p_eff is about 11, so
+the best fit sits at 0.918, which is **essentially calibrated** — not the 32%
+overstatement that `chi2/N = 0.678` suggests. An earlier draft of this section
+read 1.21x of overstated sigma off the wrong ratio; that inference does not
+survive the correction, and nothing here should be read as evidence that sigma
+is too large by a measurable factor.
+
+What remains true is the structural point: because the threshold is `N + 3.84`
+in absolute chi2 units, an overstated sigma would widen the band directly, and
+13 of 15 nodes clearing the threshold leaves little room for the data to
+discriminate. That is a reason to check sigma, not a measurement that it is
+wrong. The delivery's noise model is
 `sigma = |d| * sqrt(0.03^2 + RUNC^2)`, the 3% being a blanket figure from the
 survey report. Because the threshold is `N + 3.84` in absolute chi2 units, an
 overstated sigma widens the band directly. **A 2.45 dex band on a column where
@@ -185,8 +264,24 @@ overstated sigma widens the band directly. **A 2.45 dex band on a column where
 than the data's ignorance.** The field path shows the same signature: UD42's
 `chi2_ref/N` was 0.367.
 
-**2. The workflow gate and the paper's gate stop differently.** They now agree
-on the constraint (`:uniform`) and the threshold, and not on when to stop:
+**And there is no hierarchical noise term on the AEM side to absorb it.** An
+earlier draft referred to a "Stage 1 hierarchical noise estimate" for AEM;
+there is no such thing. The SNMR trans-D inversion carries
+`OptionsNuisance(...; updatenuisances = true)`, so it estimates its own noise
+scale `s`. The AEM side does not: `noise_scale = 1.0`, fixed, described in the
+config as the AusAEM standard and not tuned. HiQGA's AEM nuisances are
+**geometry** — `z_tx`, `z_rx`, `x_rx`, `y_rx`, roll/pitch/yaw — and
+`SkyTEM1DInversion.jl` declares none at all. So whatever sigma the delivery
+states is what the gate uses, unscaled and unestimated, and any overstatement
+passes straight into the band. That asymmetry between the two instruments
+belongs in the write-up.
+
+**2. The two gates do not use the same constraint, and they stop differently.**
+An earlier version of this section said they "now agree on the constraint
+(`:uniform`)". That is false. The two-pass gate the workflow actually runs
+(branch `stage4-models`) calls `ctype = :cond` at all three of its solve sites;
+only the single-pass gate uses `:uniform`. They agree on the threshold and not
+on the constraint, nor on when to stop:
 
     workflow Stage 4:             nsteps 120,  chistall 0.0   (no stall rule)
     gate_check/uniform_gate.jl:   nsteps 400,  chistall 0.01
@@ -199,19 +294,49 @@ or lower at the same node. `uniform_gate.jl` also uses a fixed absolute ladder
 
 ## Measured bands, for reference
 
-Column 2P, production, identical upstream inputs, truth window conductance
-**0.6856 S** — inside every band below.
+Column 2P, production, identical upstream inputs.
 
-| gate | lambda2 | band | width |
-|---|---|---|---|
-| Stage 4, `:cond` | 10 / 100 / 1000 | 0.03008 – 8.820 S | 2.467 dex |
-| Stage 4, `:cond`, fixed ladder | 0.01 / 0.1 | 0.02957 – 8.063 S | 2.436 dex |
-| Stage 4, `:uniform` | 10 / 100 / 1000 | *pending the 4 Dec re-run* | |
+**The truth depends on which window you ask about, so state the window.** The
+two gates do not use the same one:
+
+| window | whose | truth window conductance |
+|---|---|---|
+| 17.50 – 33.50 m | the validated gate, `test_gate_acceptance.jl` | **0.6856 S** |
+| 18.25 – 34.25 m | Stage 4, from `stage3` | **0.7314 S** |
+
+0.0281 dex apart, 6.7%. Until 4 Dec 2026 this section quoted 0.6856 S beside
+bands computed on the 18.25 – 34.25 m window, which is the wrong truth for
+them. Both values are the exact integral of sigma over the stated window on the
+truth's own 0.25 m grid, checked by two independent routes in `make_report.jl`.
+
+| gate | lambda2 | band | width | verified |
+|---|---|---|---|---|
+| Stage 4, `:cond` | 10 / 100 / 1000 | 0.03008 – 8.820 S | 2.467 dex | yes |
+| Stage 4, `:cond`, fixed ladder | 0.01 / 0.1 | 0.02957 – 8.063 S | 2.436 dex | **NO** |
+| Stage 4, `:uniform` | — | *not yet measured* | | |
 
 The first two differ by **0.031 dex under a 10,000x change in damping**, which
 is the useful robustness statement: the band is set by the data, not by the
-regularisation. `:uniform` is the stronger constraint, so the band is expected
-to narrow — that is a prediction, not a measurement.
+regularisation.
+
+**Do not quote the second row.** That run (4 Dec 2026, 13 h) wrote
+`verified = false`. Its fine grid's top node, 13.72 S, sits on a coarse node
+that WAS admissible in pass 1 but reaches chi2 = 1572 in pass 2, so the bracket
+was lost and both edges were set by extended search rather than bisection
+inside a verified bracket. The cause is structural, not a tuning accident:
+**pass 1 sweeps at `lambda_hat` while pass 2 and the band use the fixed
+`LAM_SET`**, so the grid is bracketed at one damping and priced at another.
+The two can disagree about admissibility at the ends, and here they did.
+
+The `:uniform` row is empty because the 4 Dec run solved with `:cond`, not
+`:uniform` — the two-pass gate on branch `stage4-models` still calls
+`ctype = :cond` at all three of its solve sites. `:uniform` is implemented and
+exact (forced conductance reproduced to a relative error of 0.00e+00, every
+window cell held to 0.00e+00 dex) but only in the single-pass gate, which has
+no bisection and no verification assertion. Measuring the `:uniform` band in
+the workflow needs the two constraint paths and the two grid passes in one
+gate; that merge has not been done. `:uniform` is the stronger constraint, so
+the band is expected to narrow — a prediction, not a measurement.
 
 ## Files
 
