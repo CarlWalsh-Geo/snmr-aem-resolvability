@@ -156,8 +156,20 @@ function main()
     @printf("  lineage: column %s, parent %s, role %s\n",
             d["column"], isempty(info.parent) ? "-" : info.parent, info.role)
 
-    A  = load(joinpath(odir, "stage0_$(cfg["name"]).jld2"))
-    S3 = load(joinpath(odir, "stage3_$(cfg["name"]).jld2"))
+    # INPUTS COME FROM obase, NOT odir. odir is the run folder THIS stage is
+    # about to write into and it is empty when we get here; obase is the flat
+    # directory where stage 0 and stage 3 published their pointers, which is
+    # what the comment above says it is for. Reading from odir gave
+    #
+    #   ArgumentError: No file exists at given path:
+    #     outputs/synth_2P/runs/stage4_synth_2P_20261203-084142/stage0_synth_2P.jld2
+    #
+    # five minutes into the first run of this stage through run_site.jl. It had
+    # never been run through the engine: the driver has been broken since
+    # 18 Nov 2026 (the Stage 2 flat-path regression), so every exercise of this
+    # code since was by hand with paths supplied directly.
+    A  = load(joinpath(obase, "stage0_$(cfg["name"]).jld2"))
+    S3 = load(joinpath(obase, "stage3_$(cfg["name"]).jld2"))
     println("  reads: stage0 artefact + stage3 window. NO truth file is opened.")
 
     aem = operator_from_stage0(A)
