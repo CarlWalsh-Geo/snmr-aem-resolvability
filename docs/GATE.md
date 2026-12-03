@@ -155,13 +155,13 @@ An edge the bisection cannot bracket inside the fine grid is reported **OPEN**.
 
 Bisection only ever moves an edge outward, so it only ever loosens the result.
 
-**AND IT RUNS AT ONE lambda2 WHILE THE INTERIOR USES THE WHOLE SET.**
-`l2prof = minimum(LAM_SET)`, and both edges are bisected there while a node's
-admissibility is the minimum over the whole set. So the endpoints — the numbers
-that get quoted — come from a single, least-smooth rung and the interior from
-all of them. Found 4 Dec 2026 and **unresolved**: should the bisection run at
-whichever rung admitted the bracketing node? It is a one-line change and it
-moves the quoted edges.
+**Which lambda2 the edges use depends on the gate, and an earlier version of
+this section got it wrong for the two-pass one.** In the two-pass gate
+`l2prof = minimum(LAM_SET)` is, as its own comment says, "recorded for
+provenance only": `chi2_at` loops the whole of `LAM_SET` and takes the best,
+so the edges are priced on the same set as the interior and there is no
+inconsistency to resolve. The single-pass gate is the one that bisects at a
+single rung, `minimum(keys(SW))`, while its interior uses three.
 
 **Which lambda2 set depends on which gate.** The two-pass gate the workflow
 runs uses the fixed `LAM_SET = [0.01, 0.1]`, so `l2prof = 0.01`; the
