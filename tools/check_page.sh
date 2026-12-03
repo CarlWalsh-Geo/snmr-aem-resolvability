@@ -39,7 +39,15 @@ try{
   const head=document.querySelector('.head').getBoundingClientRect();
   const pans=document.querySelector('.panels').getBoundingClientRect();
   const o=[];
-  o.push('gap='+(pans.top-head.bottom).toFixed(1));
+  // MEASURE FROM THE BANNER WHEN THERE IS ONE. An unverified gate prints a
+  // warning block between the header and the panels, which is deliberate and
+  // about 100px tall; measured from the header it read as a 102.7px gap and
+  // failed a check whose job is to catch accidental whitespace. The banner's
+  // presence is itself reported, so it cannot be used to hide a real gap.
+  const ban=document.querySelector('.unver');
+  const from=ban?ban.getBoundingClientRect().bottom:head.bottom;
+  o.push('gap='+(pans.top-from).toFixed(1));
+  if(ban) o.push('banner=unverified');
   o.push('n3="'+(document.getElementById('n3').textContent||'')+'"');
   ['c1','c2','c3','c4'].forEach(id=>{const e=document.getElementById(id);
     if(e) o.push(id+'='+e.getBoundingClientRect().height.toFixed(0));});

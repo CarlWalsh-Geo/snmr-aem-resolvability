@@ -35,7 +35,7 @@ CONDS="C2"                                            # the corrected log prior
 
 # Drop a name to skip that stage. Order is fixed and enforced by the engine.
 # `--from 3` on run_site.jl is the way to redo only the gate and downstream.
-STAGES="truth stage1 draws smrdata stage2 site"
+STAGES="truth stage1 draws smrdata stage2 site report"
 
 NSAMPLES=200001      # trans-D samples per chain
 CHAINS=4             # AEM chains. Stage 2 runs 4 regardless; see below.
