@@ -547,7 +547,13 @@ function main()
     # is failing to converge rather than finding a worse optimum. Whether the
     # band should be the minimum over a set that includes lambda-hat is a
     # decision about the gate, not a bug to be fixed in passing.
-    LAMS = sort(unique(vcat(LAM_SET, lhat)))
+    # --rungs 1,10 : extra lambda2 values swept FOR THE PAGE's smoothest-that-fits
+    # toggle and for nothing else. They join LAMS (swept, saved in `sweeps`) but
+    # not LAM_SET (the band), so the band is unchanged. Without them the toggle
+    # chose among {0.01, 0.1, 100} only, and at the seven 2P nodes where 100
+    # did not fit it fell back to 0.1 with nothing tried in between.
+    EXTRA = haskey(ARG, "rungs") ? parse.(Float64, split(ARG["rungs"], ",")) : Float64[]
+    LAMS = sort(unique(vcat(LAM_SET, lhat, EXTRA)))
     @printf("\n  sweeping %d lambda2: %s\n", length(LAMS),
             join(string.(LAMS), ", "))
     @printf("  the band is the minimum over LAM_SET only: %s\n",
