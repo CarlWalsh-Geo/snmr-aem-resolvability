@@ -467,7 +467,7 @@ truth's own 0.25 m grid, checked by two independent routes in `make_report.jl`.
 |---|---|---|---|---|
 | Stage 4, `:cond` | 10 / 100 / 1000 | 0.03008 – 8.820 S | 2.467 dex | yes |
 | Stage 4, `:cond`, fixed ladder | 0.01 / 0.1 | 0.02957 – 8.063 S | 2.436 dex | **NO** |
-| Stage 4, `:uniform` | — | *not yet measured* | | |
+| Stage 4, `:uniform`, single pass, 16 nodes | 0.01 / 0.1 | 0.016 – 6.174 S | 2.586 dex | **NO** — upper edge `search` |
 
 The first two differ by **0.031 dex under a 10,000x change in damping**, which
 is the useful robustness statement: the band is set by the data, not by the
@@ -482,15 +482,19 @@ inside a verified bracket. The cause is structural, not a tuning accident:
 `LAM_SET`**, so the grid is bracketed at one damping and priced at another.
 The two can disagree about admissibility at the ends, and here they did.
 
-The `:uniform` row is empty because the 4 Dec run solved with `:cond`, not
-`:uniform` — the two-pass gate on branch `stage4-models` still calls
-`ctype = :cond` at all three of its solve sites. `:uniform` is implemented and
-exact (forced conductance reproduced to a relative error of 0.00e+00, every
-window cell held to 0.00e+00 dex) but only in the single-pass gate, which has
-no bisection and no verification assertion. Measuring the `:uniform` band in
-the workflow needs the two constraint paths and the two grid passes in one
-gate; that merge has not been done. `:uniform` is the stronger constraint, so
-the band is expected to narrow — a prediction, not a measurement.
+**The `:uniform` row (assembled 20:07, 4 Dec 2026) is to be quoted as an
+interval, not as 6.174 S.** The lower edge is the 0.001 S/m model floor (node
+1 fits at chi2 25.4; kind `limit`). The upper edge is where the bisection
+stopped after 36 probes at its iteration cap, not where chi2 crossed 45.84:
+settled fits at 6.13, 6.16 and 6.17 S read chi2 39.5–39.8, every probe above
+~6.2 S hit the step cap, and the lowest settled rejection is 7.43 S at chi2
+432. So: **admissible to at least 6.17 S, rejected at 7.43 S, crossing
+unobserved.** The gate wrote `verified = false` for exactly this reason. Ten
+grid nodes admissible (0.016–4.02 S), four settled and rejected (7.43, 13.7,
+46.9, 160 S), two capped at every solve (25.4, 86.6 S). Truth 0.7314 S at
+nodes 7–8. `:uniform` did narrow the top against both `:cond` rows, as
+predicted. Archived with checksums at
+`field_archive/synth_2P_uniform_singlepass_20261204/`.
 
 ## Files
 
