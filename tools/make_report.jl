@@ -2472,11 +2472,14 @@ function drawGate(TGT){
   // while the key promised a nearest-true model that cannot exist at a field
   // site. The highlight is omitted instead.
   const HASTRUE = (tgtC!==null && tgtC!==undefined && isFinite(tgtC));
+  // NO PERMANENT GREEN MODEL. Until 4 Dec 2026 the panel also drew the model
+  // nearest the true window conductance, solid green, at all times -- the same
+  // green as the selected model, so a reader scrolling through the nodes saw
+  // two green lines and could not tell which one the slider was on. Ruled by
+  // the user: green is for the selected model only. The lowest and highest
+  // allowed conductances keep their amber and magenta highlights.
   const HL=(()=>{ if(!V3.length) return {};
-    if(!HASTRUE) return {lo:V3[0], hi:V3[V3.length-1]};
-    let near=V3[0], bd=Infinity;
-    for(const i of V3){ const d=Math.abs(Math.log10(D.gate.C[i]/tgtC)); if(d<bd){bd=d;near=i;} }
-    return {lo:V3[0], near:near, hi:V3[V3.length-1]}; })();
+    return {lo:V3[0], hi:V3[V3.length-1]}; })();
   // THREE COLOURS, NONE CYAN. Cyan is the ensemble median in panels a and b,
   // so reusing it in panel c made four different things one colour. These are
   // chosen to stay apart on white and on black, and each is named in the key
@@ -2486,7 +2489,7 @@ function drawGate(TGT){
                  near:{dash:null,wd:2.8,col:HLC.near},
                  hi:{dash:[9,4],wd:2.4,col:HLC.hi}};
   for(const k of V3){
-    if(k===HL.lo||k===HL.near||k===HL.hi) continue;   // drawn on top, later
+    if(k===HL.lo||k===HL.hi) continue;   // drawn on top, later
     if(k===sel) continue;
     // a node that fell back is still drawn, in magenta, rather than passed off
     // as a smoothest model
@@ -2498,7 +2501,7 @@ function drawGate(TGT){
     // the best fit is the default selection now, so the amber line would sit
     // under the green one; draw it only when the reader has moved off it
     steps(g,A,X,modelOf(bi).map(v=>Math.pow(10,v)),aemTop,aemBot,C_BEST,1.4,[5,3]);
-  for(const key of ['lo','near','hi']){
+  for(const key of ['lo','hi']){
     const k=HL[key]; if(k===undefined) continue;
     const st=HLSTYLE[key];
     steps(g,A,X,modelOf(k).map(v=>Math.pow(10,v)),aemTop,aemBot,st.col,st.wd,st.dash);
@@ -3632,9 +3635,6 @@ function buildKey(){ document.getElementById('key').innerHTML=
   '<span><i style="background:'+PAL().p50+'"></i>median</span>'+
   '<span><i style="background:'+PAL().ptl+';height:3px"></i>p05 p95 dashed</span>'+
   '<span><i style="background:'+PAL().tru+';outline:1px solid '+css('--rule')+'"></i>true</span>'+
-  '<span><i style="background:'+HLCOL().lo+';height:3px"></i>lowest allowed, dotted</span>'+
-  ((D.truthC!==null&&isFinite(D.truthC))||(D.truthC_fine!==null&&isFinite(D.truthC_fine))
-     ? '<span><i style="background:'+HLCOL().near+';height:3px"></i>nearest true, solid</span>' : '')+
   '<span><i style="background:'+HLCOL().hi+';height:3px"></i>upper edge, dashed</span>'+
   '<span><i style="background:'+PAL().fam+'"></i>other allowed models</span>'+
   (FIGLIKE()?'':'<span><i style="background:transparent;border:1.6px solid '+PAL().lim+';outline:1px solid '+css('--rule')+';height:8px;width:8px;border-radius:50%"></i>on a stated limit</span>')+
