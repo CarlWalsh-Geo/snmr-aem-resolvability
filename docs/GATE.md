@@ -151,6 +151,16 @@ converged bisection, inside the model bounds (`edge_hi_kind == "data"`). The
 lower edge is reported, not required; its search is budget-capped because it
 is not an acceptance criterion.
 
+**An edge that cannot be bracketed because the grid's end node fits is the
+model bound, not "none".** On 2P under `:uniform` the lowest node, sigma_eff =
+0.001 S/m, fits at chi2 = 25.4: the data cannot exclude a resistive window at
+all, so there is no crossing below it and EdgeFinder returns NaN. That edge is
+reported at the bound with `edge_lo_kind = "limit"` and `edge_lo_open = true`
+-- which is what `edgestate()` has always meant by `limit`, "the limit is what
+stopped it and not the misfit". Found 4 Dec 2026 when the first single-pass
+run came back with a verified upper edge and a NaN lower one; the rule as first
+written would have marked that NOT VERIFIED and put NaN on the page.
+
 **New in the artefact:** `node_capped` and `node_settled`, so a node excluded
 because its solve hit `NSTEPS_MAP` can be told from one the data reject. See
 the caps section below.
