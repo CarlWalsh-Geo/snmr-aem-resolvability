@@ -99,9 +99,16 @@ function main()
     # path below becomes a pointer to the newest run. Ruling of 21 Nov 2026.
     obase = joinpath(ROOT, out["dir"]); mkpath(obase)
     odir  = RunOut.run_dir(obase, "stage4post", cfg["name"])
-    G  = load(joinpath(odir, "stage4_$(cfg["name"]).jld2"))
-    S3 = load(joinpath(odir, "stage3_$(cfg["name"]).jld2"))
-    A  = load(joinpath(odir, "stage0_$(cfg["name"]).jld2"))
+    # INPUTS FROM obase, NOT odir -- odir is this stage's own run folder and it
+    # is empty when we get here. The same mistake was in stage4_gate_v2 and in
+    # every lifted stage that reads a prior stage: nine sites across three
+    # files. Each surfaced one run at a time, five minutes apart, because the
+    # engine stops at the first failure -- and none had ever surfaced before,
+    # since the driver has been broken since 18 Nov 2026 and this code had only
+    # ever been exercised by hand with paths supplied directly.
+    G  = load(joinpath(obase, "stage4_$(cfg["name"]).jld2"))
+    S3 = load(joinpath(obase, "stage3_$(cfg["name"]).jld2"))
+    A  = load(joinpath(obase, "stage0_$(cfg["name"]).jld2"))
 
     @printf("Stage 4 outputs -- site %s  (%s)\n", cfg["name"], cfg["label"])
     @printf("  lineage: column %s, parent %s, role %s\n",

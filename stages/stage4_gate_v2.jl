@@ -114,6 +114,35 @@ const LAM_SET = [0.01, 0.1]
 # realisation and it is selecting a prior weight for the SAME column under a
 # different NOISE realisation, which is not a thing the noise should move.
 const LHAT_OVERRIDE = parse(Float64, get(ARG, "lhat", "0"))
+# ---- PARALLEL SINGLE-PASS MODES, 4 Dec 2026 -------------------------------
+# The gate is ~240 solves of 1-7 minutes each and was 13 hours serial. Its
+# parts are independent: each (lambda2, direction) sweep over the grid, and
+# each edge's bisection, needs nothing from the others. So the script can be
+# run as several ordinary single-process invocations writing to one shared run
+# folder, with a shell driver (run_gate_sp.sh) starting them side by side:
+#
+#   --mode ladder                       7 unconstrained solves -> parts/ladder.jld2
+#   --mode sweep --lambda2 X --dir D    one sweep              -> parts/sweep_X_D.jld2
+#   --mode edges --which lower|upper    one edge, both rules   -> parts/edge_W.jld2
+#   --mode assemble                     reads parts, writes the artefact, publishes
+#   --mode full (default)               the old serial behaviour, unchanged
+#
+# --rundir names the shared run folder. No Distributed, no serialising the
+# operator to workers: each process rebuilds it from stage0 (about two minutes)
+# and every intermediate is a file, so a part that dies is rerun alone. Wall
+# time becomes the longest sweep plus the upper edge, about 1.5 h, and the
+# per-part logs say exactly which solve did what.
+const MODE   = get(ARG, "mode", "full")
+const RUNDIR = get(ARG, "rundir", "")
+MODE in ("full", "ladder", "sweep", "edges", "assemble") ||
+    error("--mode must be full, ladder, sweep, edges or assemble; got '$MODE'")
+MODE == "full" || !isempty(RUNDIR) || error("--mode $MODE needs --rundir <shared run folder>")
+MODE != "sweep" || (haskey(ARG, "lambda2") && haskey(ARG, "dir")) ||
+    error("--mode sweep needs --lambda2 <value|lhat> and --dir fwd|bwd")
+MODE != "edges" || get(ARG, "which", "") in ("lower", "upper") ||
+    error("--mode edges needs --which lower|upper")
+# Only `full` and `ladder` run the ML-II ladder; the others read its result.
+const SKIP_LADDER = MODE in ("sweep", "edges", "assemble")
 
 """Rebuild the SkyTEM operator from the SEALED artefact. No truth, no column."""
 function operator_from_stage0(A)
@@ -150,14 +179,32 @@ function main()
     obase = isempty(OUTDIR_OVERRIDE) ? joinpath(ROOT, out["dir"]) :
             (isabspath(OUTDIR_OVERRIDE) ? OUTDIR_OVERRIDE : joinpath(ROOT, OUTDIR_OVERRIDE))
     mkpath(obase)
-    odir  = RunOut.run_dir(obase, "stage4", cfg["name"])
+    odir  = if isempty(RUNDIR)
+        RunOut.run_dir(obase, "stage4", cfg["name"])
+    else
+        rd = isabspath(RUNDIR) ? RUNDIR : joinpath(ROOT, RUNDIR); mkpath(rd); rd
+    end
+    parts = joinpath(odir, "parts"); mkpath(parts)   # publish_run skips directories
 
-    @printf("Stage 4 -- gate.  site %s  (%s)\n", cfg["name"], cfg["label"])
+    @printf("Stage 4 -- gate.  site %s  (%s)%s\n", cfg["name"], cfg["label"],
+            MODE == "full" ? "" : "   [mode $MODE]")
     @printf("  lineage: column %s, parent %s, role %s\n",
             d["column"], isempty(info.parent) ? "-" : info.parent, info.role)
 
-    A  = load(joinpath(odir, "stage0_$(cfg["name"]).jld2"))
-    S3 = load(joinpath(odir, "stage3_$(cfg["name"]).jld2"))
+    # INPUTS COME FROM obase, NOT odir. odir is the run folder THIS stage is
+    # about to write into and it is empty when we get here; obase is the flat
+    # directory where stage 0 and stage 3 published their pointers, which is
+    # what the comment above says it is for. Reading from odir gave
+    #
+    #   ArgumentError: No file exists at given path:
+    #     outputs/synth_2P/runs/stage4_synth_2P_20261203-084142/stage0_synth_2P.jld2
+    #
+    # five minutes into the first run of this stage through run_site.jl. It had
+    # never been run through the engine: the driver has been broken since
+    # 18 Nov 2026 (the Stage 2 flat-path regression), so every exercise of this
+    # code since was by hand with paths supplied directly.
+    A  = load(joinpath(obase, "stage0_$(cfg["name"]).jld2"))
+    S3 = load(joinpath(obase, "stage3_$(cfg["name"]).jld2"))
     println("  reads: stage0 artefact + stage3 window. NO truth file is opened.")
 
     aem = operator_from_stage0(A)
@@ -203,7 +250,9 @@ function main()
             thick, wbot - wtop, abs(thick - (wbot - wtop)))
     abs(thick - (wbot - wtop)) < 1e-9 ||
         error("overlap truncation failed: forced support $thick != window $(wbot-wtop)")
-    println("  forced quantity: CONDUCTANCE  sum(10^m_i * dz_eff_i) = C  [ctype=:cond]")
+    println("  forced quantity: CONDUCTANCE  sum(10^m_i * dz_eff_i) = C  [ctype=:uniform]")
+    println("    every window cell HELD at log10(C/thick) and removed from the unknowns,")
+    println("    so the conductance is exact by construction, not by a constraint residual")
 
     # ---- reference fit -----------------------------------------------
     mref, chiref = occam(aem, m0, m0, R, ndata; mode = :minimise)
@@ -220,6 +269,22 @@ function main()
         @printf("\nML-II ladder SKIPPED: lambda-hat = %.4g reused from tier P\n", LHAT_OVERRIDE)
         lhat = LHAT_OVERRIDE; ladder_lhat = NaN; unimodal = false
         mls = Float64[]; mlok = Bool[]; lamgrid = Float64[]
+        @goto after_ladder
+    elseif SKIP_LADDER
+        lf = joinpath(parts, "ladder.jld2")
+        if isfile(lf)
+            Lr = load(lf)
+            lhat = Lr["lhat"]; ladder_lhat = Lr["ladder_lhat"]; unimodal = Lr["unimodal"]
+            mls = Lr["mls"]; mlok = Lr["mlok"]; lamgrid = Lr["lamgrid"]
+            @printf("\nML-II ladder read from parts/ladder.jld2: lambda-hat = %.4g\n", lhat)
+        else
+            # a LAM_SET sweep or an edge does not need lambda-hat at all
+            (MODE == "assemble" || (MODE == "sweep" && ARG["lambda2"] == "lhat")) &&
+                error("--mode $MODE needs parts/ladder.jld2; run --mode ladder first")
+            lhat = NaN; ladder_lhat = NaN; unimodal = false
+            mls = Float64[]; mlok = Bool[]; lamgrid = Float64[]
+            println("\nML-II ladder not needed for this part")
+        end
         @goto after_ladder
     end
     println("\nML-II for lambda2")
@@ -244,6 +309,12 @@ function main()
     @printf("  lambda-hat = %.4g   log ML unimodal: %s\n", lhat, unimodal ? "YES" : "NO")
     ladder_lhat = lhat
     @label after_ladder
+    if MODE == "ladder"
+        jldsave(joinpath(parts, "ladder.jld2"); lhat = lhat, ladder_lhat = ladder_lhat,
+                unimodal = unimodal, mls = mls, mlok = mlok, lamgrid = lamgrid,
+                chiref = chiref, ndata = ndata)
+        println("\nwrote ", relpath(joinpath(parts, "ladder.jld2"), ROOT)); return
+    end
 
     # ---- the conductance grid ------------------------------------------
     sb = Float64.(g["sigma_bounds"])
@@ -252,7 +323,7 @@ function main()
     # --grid overrides the config, for the launcher's smoke only: a three-node
     # single pass exercises every sweep, both edge searches and every save path
     # in a couple of minutes. Production takes the config's value.
-    mode = get(ARG, "grid", get(g, "grid_mode", "single_pass"))
+    mode = MODE == "full" ? get(ARG, "grid", get(g, "grid_mode", "single_pass")) : "single_pass"
 
     function logdets(H, P, m)
         a = zeros(n); a[fixidx] .= log(10) .* (10 .^ m[fixidx]) .* dzeff[fixidx]
@@ -267,6 +338,7 @@ function main()
         chis = fill(NaN, NP); phis = fill(NaN, NP)
         ldH = fill(NaN, NP); ldP = fill(NaN, NP)
         nb = zeros(Int, NP); good = falses(NP); cres = fill(NaN, NP)
+        cap = falses(NP)       # hit NSTEPS_MAP: chi2 is an upper bound, see GATE.md
         # THE WINNING MODEL AT EACH NODE. Stage 4 stored misfits and diagnostics
         # but no model vector, so the gate-models panel could not be built from a
         # release-path output at all -- synthetic or field -- and only the
@@ -275,12 +347,29 @@ function main()
         ms = [Float64[] for _ in 1:NP]
         warm = copy(mref); t0 = time()
         for (i, C) in enumerate(Cgv)
-            m, chi, H, nf = occam(aem, warm, m0, R, ndata; fixidx = fixidx, fixval = C,
-                                  mode = :map, ctype = :cond, dz = dzeff, lambda2 = l2,
+            # ctype = :uniform, NOT :cond. Ruled by the user 4 Dec 2026: keep
+            # uniform, retire cond.
+            #
+            # fixval CHANGES MEANING WITH ctype. `:cond` takes a conductance in
+            # S; `:uniform` takes a log10 CONDUCTIVITY. `ltv[i]` already holds
+            # exactly that -- every caller builds its grid as
+            # `Cgv = (10 .^ ltv) .* thick` -- so pass ltv[i] and never C here.
+            # Passing C would hold the window at 10^C S/m and return a
+            # plausible-looking misfit for a conductance nobody asked for.
+            #
+            # :uniform also REMOVES the window cells from the unknowns rather
+            # than constraining them, so they cannot sit on a sigma bound at
+            # all. That is the mechanism that broke the 4 Dec bracket: at
+            # lambda2 = 0.01 the :cond solves put 15 of 15 nodes on a bound and
+            # the fine grid's end node reached chi2 = 1572 where the coarse
+            # pass had called the same conductivity admissible.
+            v = ltv[i]
+            m, chi, H, nf = occam(aem, warm, m0, R, ndata; fixidx = fixidx, fixval = v,
+                                  mode = :map, ctype = :uniform, dz = dzeff, lambda2 = l2,
                                   beta2 = BETA2, withH = true, info = true)
-            if nf.nbound > 0 || nf.conres >= 1e-8 || !nf.settled
-                m2, c2, H2, nf2 = occam(aem, mref, m0, R, ndata; fixidx = fixidx, fixval = C,
-                                        mode = :map, ctype = :cond, dz = dzeff, lambda2 = l2,
+            if nf.nbound > 0 || !nf.settled
+                m2, c2, H2, nf2 = occam(aem, mref, m0, R, ndata; fixidx = fixidx, fixval = v,
+                                        mode = :map, ctype = :uniform, dz = dzeff, lambda2 = l2,
                                         beta2 = BETA2, withH = true, info = true)
                 nf2.phi < nf.phi && ((m, chi, H, nf) = (m2, c2, H2, nf2))
             end
@@ -291,16 +380,24 @@ function main()
             # between caller and solver, cannot pass silently. 17 Nov: a driver
             # that checked neither reported a chi2 at a conductance 13x off the
             # one it named, with settled = true and a plausible-looking misfit.
+            # Under :uniform there is no constraint residual to compare against
+            # -- the cells are held, not constrained -- so the independent
+            # recomputation IS the check, and it must be exact, not merely
+            # small. It is what would catch fixval being handed a conductance
+            # where a log10 conductivity belongs.
             Cach = sum(10.0^m[j] * dzeff[j] for j in fixidx)
             relc = abs(Cach - C) / C
-            (relc < 1e-8) == (nf.conres < 1e-8) || error("""
-                stage 4 gate: occam constraint residual and an independent
-                recomputation disagree at forced conductance C = $C S.
-                  occam conres  = $(nf.conres)
-                  recomputed    = $relc  (achieved $Cach S)
-                The forced quantity is not what it is reported to be. Stop.""")
+            relc < 1e-8 || error("""
+                stage 4 gate: the window is held at log10(sigma) = $v, which
+                should put the window conductance at exactly $C S, but the
+                returned model gives $Cach S (relative error $relc).
+                Under ctype = :uniform the window cells are removed from the
+                unknowns, so this cannot be a convergence effect: either fixval
+                was given the wrong quantity or dzeff disagrees with the grid
+                the conductances were built on. Stop.""")
 
-            chis[i] = chi; phis[i] = nf.phi; nb[i] = nf.nbound; cres[i] = nf.conres
+            chis[i] = chi; phis[i] = nf.phi; nb[i] = nf.nbound; cres[i] = relc
+            cap[i] = nf.capped
             if laplace
                 ldH[i], ldP[i] = logdets(H, Pof(l2), m)
             end
@@ -313,7 +410,26 @@ function main()
             # fine grid. On 3P it moved the band from 0.0506-0.4320 S to
             # 0.1426-0.1795 S and put the truth at 0.2063 S outside it, while the
             # nodes it dropped sat at chi2 25.3-28.9 against a threshold of 45.84.
-            good[i] = nf.conres < 1e-8 && nf.settled
+            # Under :uniform the forced quantity is exact by construction and
+            # checked above, so the constraint term that used to stand here
+            # (`nf.conres < 1e-8`) carries no information. Convergence is what
+            # remains. The 17 Nov ruling above is unchanged: bound occupancy
+            # still does not gate, and under :uniform the window cells cannot
+            # be on a bound anyway.
+            good[i] = nf.settled
+            # WHY a node was excluded, to the log, per node. `good` is a single
+            # bool, so a node dropped because the solver hit the 1500-forward
+            # work budget or the 120-step cap is indistinguishable afterwards
+            # from one the data actually reject -- and those are opposite
+            # conclusions. A capped fit's chi2 is an UPPER BOUND (occam_core.jl
+            # says so at `settled`), so if it still clears the threshold the
+            # node is admissible, and if it does not, nothing follows: the true
+            # minimum may be below it. That node is INDETERMINATE, which is what
+            # src/gate_states.jl implements. Logged rather than stored because
+            # adding fields here means editing best_of, revsw and both merge
+            # blocks, which is not a change to make while a run is in flight.
+            nf.settled || @printf("\n      node %d C=%.5g S: NOT settled -- budget=%s capped=%s nacc=%d nfev=%d chi2=%.4g\n",
+                                  i, C, nf.budget, nf.capped, nf.nacc, nf.nfev, chi)
             ms[i] = copy(m)
             warm = copy(m)
             print("\r    $(tag)lambda2 $(round(l2,sigdigits=3)): $i/$NP good $(count(good))   "); flush(stdout)
@@ -322,7 +438,7 @@ function main()
         @printf("    %.0f s, %d/%d admissible, %d on a bound\n",
                 time()-t0, count(good), NP, count(nb .> 0))
         (chi2 = chis, phi = phis, ldH = ldH, ldP = ldP, nbound = nb, good = good,
-         conres = cres, models = ms)
+         conres = cres, models = ms, capped = cap)
     end
     local lt, Cg, coarse_step, coarse_info
     if mode == "two_pass"
@@ -385,7 +501,7 @@ function main()
     revsw(S) = (chi2 = reverse(S.chi2), phi = reverse(S.phi), ldH = reverse(S.ldH),
                 ldP = reverse(S.ldP), nbound = reverse(S.nbound),
                 good = reverse(S.good), conres = reverse(S.conres),
-                models = reverse(S.models))
+                models = reverse(S.models), capped = reverse(S.capped))
     # `local nn`, NOT `n`. A nested function assigning to a name that is a local
     # of the ENCLOSING function assigns to that outer local -- Julia closures
     # share the binding. Writing `n = length(A.chi2)` here silently overwrote
@@ -400,24 +516,85 @@ function main()
         (chi2 = sel(A.chi2, B.chi2), phi = sel(A.phi, B.phi),
          ldH = sel(A.ldH, B.ldH), ldP = sel(A.ldP, B.ldP),
          nbound = sel(A.nbound, B.nbound), good = sel(A.good, B.good),
-         conres = sel(A.conres, B.conres), models = sel(A.models, B.models))
+         conres = sel(A.conres, B.conres), models = sel(A.models, B.models),
+         capped = sel(A.capped, B.capped))
     end
     n == length(aem.ρ) - 1 || error("the cell count n was clobbered: $n")
     # A sweep is about an hour. Everything solved is written after each one, so
     # a failure anywhere later costs minutes, not a day. 2P died at the very
     # last line of a five-hour run on 19 Nov and saved nothing.
     ckpt = joinpath(odir, "stage4_$(cfg["name"])_checkpoint.jld2")
-    for l2 in LAM_SET
+    # SWEEP lambda-hat TOO, BUT KEEP IT OUT OF THE BAND.
+    #
+    # stage4_post.jl does `Ps[lhat]` at three sites: the headline P(TDS > X),
+    # the drop-end-nodes Delta, and the median C for section 7.5. lambda-hat is
+    # the right damping for an EVIDENCE calculation and the gate's own comment
+    # says so -- but PASS 2 only ever swept LAM_SET, so that key never existed
+    # and stage4_post died on `KeyError: key 100.0 not found`. It killed 2P
+    # after five hours on 19 Nov and after thirteen on 4 Dec; the second time
+    # an input-path bug was masking it, so fixing that bug revealed this one.
+    # One extra fine sweep is about half an hour and it makes stages 4b, 5 and
+    # 6 run at all.
+    #
+    # SWMIN -- and so THE BAND -- stays the minimum over LAM_SET alone, not
+    # over this wider set. Including lambda-hat in the band is a change to the
+    # band's definition, and on the 4 Dec evidence it would probably WIDEN it:
+    # the coarse pass called sigma_eff 0.8577 S/m admissible at lambda-hat
+    # while the fine pass reached chi2 = 1572 at the same conductivity at
+    # lambda2 = 0.01, which is the opposite of the monotonicity LAM_SET's
+    # rationale assumes. That monotonicity is a property of the ideal optimum;
+    # at lambda2 = 0.01 this solver reported 15 of 15 nodes on a bound, so it
+    # is failing to converge rather than finding a worse optimum. Whether the
+    # band should be the minimum over a set that includes lambda-hat is a
+    # decision about the gate, not a bug to be fixed in passing.
+    LAMS = sort(unique(vcat(LAM_SET, lhat)))
+    @printf("\n  sweeping %d lambda2: %s\n", length(LAMS),
+            join(string.(LAMS), ", "))
+    @printf("  the band is the minimum over LAM_SET only: %s\n",
+            join(string.(LAM_SET), ", "))
+    lhat in LAM_SET ||
+        @printf("  lambda-hat = %.4g is swept for stage4_post's evidence, NOT for the band\n", lhat)
+    if MODE == "sweep"
+        l2s = ARG["lambda2"]; dir = ARG["dir"]
+        dir in ("fwd", "bwd") || error("--dir must be fwd or bwd")
+        l2 = l2s == "lhat" ? lhat : parse(Float64, l2s)
+        isfinite(l2) || error("lambda2 is not finite")
+        S = dir == "fwd" ? sweep(l2, lt, Cg; tag = "fwd ") :
+                           revsw(sweep(l2, reverse(lt), reverse(Cg); laplace = false, tag = "bwd "))
+        pf = joinpath(parts, "sweep_$(l2)_$(dir).jld2")
+        jldsave(pf; lambda2 = l2, dir = dir, lt = lt, Cg = Cg, chi2 = S.chi2, phi = S.phi,
+                ldH = S.ldH, ldP = S.ldP, nbound = S.nbound, good = S.good, conres = S.conres,
+                models = S.models, capped = S.capped)
+        println("\nwrote ", relpath(pf, ROOT)); return
+    end
+    function loadsweep(l2, dir)
+        pf = joinpath(parts, "sweep_$(l2)_$(dir).jld2")
+        isfile(pf) || error("missing $(relpath(pf, ROOT)); run --mode sweep --lambda2 $l2 --dir $dir")
+        F = load(pf)
+        F["lt"] == lt || error("$(basename(pf)) was swept on a different grid than this process built")
+        (chi2 = F["chi2"], phi = F["phi"], ldH = F["ldH"], ldP = F["ldP"], nbound = F["nbound"],
+         good = F["good"], conres = F["conres"], models = F["models"], capped = F["capped"])
+    end
+    if MODE in ("edges", "assemble")
+        for l2 in (MODE == "assemble" ? LAMS : LAM_SET)
+            SW[l2] = best_of(loadsweep(l2, "fwd"), loadsweep(l2, "bwd"))
+            @printf("  loaded sweep lambda2 %.4g: %d/%d admissible, %d capped\n",
+                    l2, count(SW[l2].good), length(lt), count(SW[l2].capped))
+        end
+    else
+    for l2 in LAMS
         fwd = sweep(l2, lt, Cg; tag = "fwd ")
         bwd = sweep(l2, reverse(lt), reverse(Cg); laplace = false, tag = "bwd ")
         SW[l2] = best_of(fwd, revsw(bwd))
         jldsave(ckpt; lt = lt, Cg = Cg, grid_mode = mode, lam_set = LAM_SET,
+                lam_swept = LAMS,
                 done = collect(keys(SW)), thick = thick, ndata = ndata,
                 chiref = chiref, window = (top = wtop, base = wbot),
                 sweeps = Dict(string(k) => v for (k, v) in SW))
         @printf("    checkpoint: %d of %d lambda2 written to %s\n",
-                length(SW), length(LAM_SET), relpath(ckpt, ROOT))
+                length(SW), length(LAMS), relpath(ckpt, ROOT))
     end
+    end   # MODE
     SWMIN = reduce(best_of, [SW[l2] for l2 in LAM_SET])
 
     # ---- refine the grid near each edge ---------------------------------
@@ -447,7 +624,12 @@ function main()
         if !isempty(want)
             Cw = (10 .^ want) .* thick
             SWR = Dict{Float64,Any}()
-            for l2 in LAM_SET
+            # REFINE EVERY SWEPT RUNG, not just the band's. Refinement appends
+            # nodes to lt/Cg, so a rung that is not refined keeps shorter
+            # arrays than the grid it is indexed against -- and stage4_post
+            # indexes lambda-hat's sweep against Cg. RMIN below stays over
+            # LAM_SET, so the BAND still sees only the band's rungs.
+            for l2 in LAMS
                 f = sweep(l2, want, Cw; tag = "refine fwd ")
                 b = sweep(l2, reverse(want), reverse(Cw); laplace = false, tag = "refine bwd ")
                 SWR[l2] = best_of(f, revsw(b))
@@ -460,13 +642,15 @@ function main()
             SWMIN = (chi2 = mrg(SWMIN.chi2, RMIN.chi2), phi = mrg(SWMIN.phi, RMIN.phi),
                      ldH = mrg(SWMIN.ldH, RMIN.ldH), ldP = mrg(SWMIN.ldP, RMIN.ldP),
                      nbound = mrg(SWMIN.nbound, RMIN.nbound), good = mrg(SWMIN.good, RMIN.good),
-                     conres = mrg(SWMIN.conres, RMIN.conres), models = mrg(SWMIN.models, RMIN.models))
-            for l2 in LAM_SET
+                     conres = mrg(SWMIN.conres, RMIN.conres), models = mrg(SWMIN.models, RMIN.models),
+                     capped = mrg(SWMIN.capped, RMIN.capped))
+            for l2 in LAMS
                 A, B = SW[l2], SWR[l2]
                 SW[l2] = (chi2 = mrg(A.chi2, B.chi2), phi = mrg(A.phi, B.phi),
                           ldH = mrg(A.ldH, B.ldH), ldP = mrg(A.ldP, B.ldP),
                           nbound = mrg(A.nbound, B.nbound), good = mrg(A.good, B.good),
-                          conres = mrg(A.conres, B.conres), models = mrg(A.models, B.models))
+                          conres = mrg(A.conres, B.conres), models = mrg(A.models, B.models),
+                          capped = mrg(A.capped, B.capped))
             end
             lt = allt[ord]; Cg = (10 .^ lt) .* thick
             refine_added = length(want); refine_nodes = want
@@ -497,11 +681,16 @@ function main()
     """
     function chi2_at(C, from = mref)
         best = Inf; anyok = false; bestm = from
+        # :uniform takes a log10 CONDUCTIVITY, so convert the conductance the
+        # bisection asked for exactly once, here. Every node grid in this file
+        # satisfies Cgv = (10 .^ ltv) .* thick, so this is that same relation
+        # inverted and the two cannot drift apart.
+        vC = log10(C / thick)
         for l2 in LAM_SET
-            mm, chi, _H, nf = occam(aem, from, m0, R, ndata; fixidx = fixidx, fixval = C,
-                                    mode = :map, ctype = :cond, dz = dzeff, lambda2 = l2,
+            mm, chi, _H, nf = occam(aem, from, m0, R, ndata; fixidx = fixidx, fixval = vC,
+                                    mode = :map, ctype = :uniform, dz = dzeff, lambda2 = l2,
                                     beta2 = BETA2, withH = false, info = true)
-            ok = nf.conres < 1e-8 && nf.settled      # see the ruling above
+            ok = nf.settled      # see the ruling above; :uniform forces exactly
             if ok && chi < best
                 best = chi; anyok = true; bestm = mm
             end
@@ -525,11 +714,21 @@ function main()
         # the already-solved grid, as EdgeFinder's S: abscissa -> (chi, m)
         S = Dict{Float64,Any}()
         for i in eachindex(lt)
-            SWp.good[i] && isfinite(SWp.chi2[i]) &&
-                (S[lt[i]] = (chi = SWp.chi2[i], m = mref))   # thr applied by EdgeFinder
-            # mref is the only model the sweep kept per node; the first solve at
-            # a new abscissa therefore starts cold and every later one continues
-            # from its neighbour, which is what the continuation needs.
+            # SEED EACH NODE WITH ITS OWN SOLVED MODEL, not mref. The comment
+            # that stood here -- "mref is the only model the sweep kept per
+            # node" -- was true when written and is not now: the sweep keeps
+            # every node's winning model (it is what the gate-models panel
+            # draws). Seeding with mref made the FIRST probe at every new
+            # abscissa a cold start from the reference model, and the edges
+            # were ~8.5 of the 13 hours on 4 Dec. A probe between two grid
+            # nodes now starts from the nearer node's solution, which is the
+            # continuation the bisection was designed around. Falls back to
+            # mref only if a node's model was not kept.
+            if SWp.good[i] && isfinite(SWp.chi2[i])
+                mi = (hasproperty(SWp, :models) && length(SWp.models) >= i &&
+                      length(SWp.models[i]) == length(mref)) ? SWp.models[i] : mref
+                S[lt[i]] = (chi = SWp.chi2[i], m = mi)   # thr applied by EdgeFinder
+            end
         end
         length(S) >= 2 || return (edge = NaN, converged = false, state = "no solved nodes",
                                   nsolves = 0)
@@ -565,10 +764,35 @@ function main()
     # the verdict; the relative rule (chiref + delta) is reported beside it, as
     # agreed, so the two can be compared without a second run.
     target_rel = chiref + Float64(g["band"]["delta_chi2"])
-    rlo     = edge_via_module(l2prof, false, target;     budget = 15)
-    rhi     = edge_via_module(l2prof, true,  target)
-    rlo_rel = edge_via_module(l2prof, false, target_rel; budget = 15)
-    rhi_rel = edge_via_module(l2prof, true,  target_rel)
+    local rlo, rhi, rlo_rel, rhi_rel
+    if MODE == "edges"
+        which = ARG["which"]; up = which == "upper"
+        r  = up ? edge_via_module(l2prof, true, target)     : edge_via_module(l2prof, false, target;     budget = 15)
+        rr = up ? edge_via_module(l2prof, true, target_rel) : edge_via_module(l2prof, false, target_rel; budget = 15)
+        pf = joinpath(parts, "edge_$(which).jld2")
+        jldsave(pf; which = which, edge = r.edge, converged = r.converged, state = r.state,
+                nsolves = r.nsolves, rel_edge = rr.edge, rel_converged = rr.converged,
+                rel_state = rr.state, rel_nsolves = rr.nsolves)
+        @printf("\n  %s edge: %s  [%s]  %d solves;  relative rule: %s [%s]\n", which,
+                isfinite(r.edge) ? @sprintf("%.4f S", 10^r.edge*thick) : "none", r.state, r.nsolves,
+                isfinite(rr.edge) ? @sprintf("%.4f S", 10^rr.edge*thick) : "none", rr.state)
+        println("wrote ", relpath(pf, ROOT)); return
+    elseif MODE == "assemble"
+        function loadedge(w)
+            pf = joinpath(parts, "edge_$(w).jld2")
+            isfile(pf) || error("missing $(relpath(pf, ROOT)); run --mode edges --which $w")
+            E = load(pf)
+            ((edge = E["edge"], converged = E["converged"], state = E["state"], nsolves = E["nsolves"]),
+             (edge = E["rel_edge"], converged = E["rel_converged"], state = E["rel_state"], nsolves = E["rel_nsolves"]))
+        end
+        rlo, rlo_rel = loadedge("lower"); rhi, rhi_rel = loadedge("upper")
+        println("  edges read from parts/")
+    else
+        rlo     = edge_via_module(l2prof, false, target;     budget = 15)
+        rhi     = edge_via_module(l2prof, true,  target)
+        rlo_rel = edge_via_module(l2prof, false, target_rel; budget = 15)
+        rhi_rel = edge_via_module(l2prof, true,  target_rel)
+    end
 
     """
     What SET this edge: the data, the search, or a stated limit.
@@ -628,8 +852,10 @@ function main()
                        count(x -> x <= sb_log[1] + 1e-9 || x >= sb_log[2] - 1e-9, m)
                        for m in SWMIN.models],
         node_nbound_solver = SWMIN.nbound,
+        node_capped = SWMIN.capped,
+        node_settled = SWMIN.good,
         m_prior = collect(info.m_prior), sigma_bounds = sb,
-        grid_mode = mode, coarse_step_dex = coarse_step,
+        grid_mode = MODE == "full" ? mode : "single_pass_parallel", coarse_step_dex = coarse_step,
         refine_dex = REFINEDEX, refine_halfwidth = REFINEHALF,
         refine_added = refine_added, refine_nodes = refine_nodes,
         edge_lo_dex = elo, edge_hi_dex = ehi, edge_lo_open = open_lo, edge_hi_open = open_hi,
@@ -643,7 +869,7 @@ function main()
         edge_lo_rel_converged = rlo_rel.converged,
         edge_hi_rel_converged = rhi_rel.converged,
         search = "gate_check/edgefinder.jl EdgeFinder.bisect_edge",
-        lam_set = LAM_SET, lam_hat_unused_for_band = lhat,
+        lam_set = LAM_SET, lam_hat_unused_for_band = lhat, ctype = "uniform",
         edge_lo_kind = lo_kind, edge_hi_kind = hi_kind,
         edge_solves = nlo + nhi, edge_profile_lambda2 = l2prof,
         ladder_lambda_hat = ladder_lhat,
@@ -678,6 +904,19 @@ function main()
             sit on coarse nodes that were. The bracket is unreliable for this column;
             treat its band edges as OPEN and widen n_nodes_coarse. The artefact is
             kept and marked unverified."""
+    else
+        # SINGLE PASS: there is no second grid to disagree with, so verification
+        # is what the acceptance criterion actually is -- the UPPER edge was set
+        # by the data, by a converged bisection, inside the model bounds. The
+        # lower edge is reported but is not an acceptance criterion (see the
+        # budget on its search). A node excluded only because its solve hit the
+        # step cap is recorded in node_capped; its chi2 is an upper bound.
+        ok = hi_kind == "data" && isfinite(elo)
+        note = ok ? "ok" : "upper edge set by $(hi_kind) [$(rhi.state)], not by the data; treat as OPEN"
+        ncap = count(SWMIN.capped .& .!SWMIN.good)
+        @printf("\n  single-pass verification: upper edge set by %s -> %s\n",
+                uppercase(hi_kind), ok ? "VERIFIED" : "NOT VERIFIED")
+        ncap > 0 && @printf("  %d node(s) excluded only by the step cap (chi2 is an upper bound there)\n", ncap)
     end
     # ONE write, after the check. Until 21 Nov the artefact was written twice --
     # verified = false, then the outcome -- so that an assertion that THREW could
