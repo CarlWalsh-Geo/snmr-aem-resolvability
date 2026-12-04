@@ -16,9 +16,9 @@ document went where the field data already lives.
 /home/symo/Documents/GA/field_archive/HANDOVER_20261202.md
 ```
 
-`180,447 bytes`, `28,200` words, 38 findings in 7 sections plus a dated
+`180,579 bytes`, `28,223` words, 38 findings in 7 sections plus a dated
 addendum of 4 December 2026 at the top, which supersedes the sections it contradicts.
-SHA-256 `5d33abd2b48fa6492f01e302a613f3097590387fea0538a4b17720dd204ee829`.
+SHA-256 `63e8e9cf5ef5f690d3b404cec57baf03b12058d93418dcb0eede14fdf78322f8`.
 
 Alongside it in the same folder:
 
