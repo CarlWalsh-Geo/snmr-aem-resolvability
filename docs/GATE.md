@@ -207,6 +207,14 @@ upper edge as an interval**: admissible at >= 5.90 S (settled, 35.8), rejected
 at <= 7.43 S (settled on the sweep, >= 300). A capped probe should be retried
 from another start before it is allowed to move an edge.
 
+Later probes in the same run made the point unanswerable: 6.1299 S capped on
+two probes and then settled at chi2 38.9 on a third, and the bracket moved UP
+as caps resolved into fits. Every conductance the solver converged at was
+admissible (chi2 35-39) and every upper bracket was a cap, never a rejection;
+the 45.84 crossing was not observed at any probe. The single number such a
+bisection returns is where the solver happened to stop converging on that
+day's warm starts.
+
 ## The admissibility test
 
 A node is **admissible** when its lowest achievable misfit satisfies
