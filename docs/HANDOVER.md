@@ -16,13 +16,15 @@ document went where the field data already lives.
 /home/symo/Documents/GA/field_archive/HANDOVER_20261202.md
 ```
 
-`166,297 bytes`, `25,871` words, 38 findings in 7 sections.
-SHA-256 `ce189a80ccf7bfc70e8ca8d010817cbc8c7b5ef28a54ad681ec358b028c8618d`.
+`176,212 bytes`, `27,495` words, 38 findings in 7 sections plus a dated
+addendum of 4 December 2026 at the top, which supersedes the sections it contradicts.
+SHA-256 `d55b7a8f0f453522747ee7690ceccd7c7416642fbdf3b915cc8cfdd9ab20254c`.
 
 Alongside it in the same folder:
 
 | path | what it is |
 |---|---|
+| `field_archive/synth_2P_uniform_singlepass_20261204/` | the 4 Dec 2P run: gate artefact, parts, logs, verdict table, page, `SHA256SUMS` |
 | `field_archive/UD42/` | the UD42 field input set |
 | `field_archive/udf_example/` | the two-site UDF example, with its own `PROVENANCE.md` |
 
