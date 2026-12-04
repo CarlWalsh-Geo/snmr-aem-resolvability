@@ -732,8 +732,16 @@ function main()
         end
         length(S) >= 2 || return (edge = NaN, converged = false, state = "no solved nodes",
                                   nsolves = 0)
+        nprobe = Ref(0); tprobe = time()
         solvefn = (x, from) -> begin
             chi, ok, mm = chi2_at(10^x * thick, from)
+            nprobe[] += 1
+            # FLUSHED, so the edge's log shows where the bisection is while it
+            # runs. Until 4 Dec an edge wrote nothing between its setup and its
+            # result, and a 1 h 42 m upper edge could not be told from a hung one.
+            @printf("    probe %2d  C = %.4f S  chi2 %s  %s  +%.0f s\n", nprobe[], 10^x * thick,
+                    ok ? @sprintf("%.2f", chi) : "capped/unsettled", ok ? "" : "(excluded)", time() - tprobe)
+            flush(stdout)
             (chi = ok ? chi : Inf, m = mm)
         end
         # THE LOWER EDGE IS NOT AN ACCEPTANCE CRITERION, so its search is capped
@@ -768,7 +776,11 @@ function main()
     if MODE == "edges"
         which = ARG["which"]; up = which == "upper"
         r  = up ? edge_via_module(l2prof, true, target)     : edge_via_module(l2prof, false, target;     budget = 15)
-        rr = up ? edge_via_module(l2prof, true, target_rel) : edge_via_module(l2prof, false, target_rel; budget = 15)
+        # --norel skips the relative-rule bisection. It is recorded for
+        # comparison only -- the band uses the absolute rule -- and it doubles
+        # the edge's cost, which on 2P was already more than an hour.
+        rr = haskey(ARG, "norel") ? (edge = NaN, converged = false, state = "skipped (--norel)", nsolves = 0) :
+             up ? edge_via_module(l2prof, true, target_rel) : edge_via_module(l2prof, false, target_rel; budget = 15)
         pf = joinpath(parts, "edge_$(which).jld2")
         jldsave(pf; which = which, edge = r.edge, converged = r.converged, state = r.state,
                 nsolves = r.nsolves, rel_edge = rr.edge, rel_converged = rr.converged,
