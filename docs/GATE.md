@@ -213,7 +213,9 @@ as caps resolved into fits. Every conductance the solver converged at was
 admissible (chi2 35-39) and every upper bracket was a cap, never a rejection;
 the 45.84 crossing was not observed at any probe. The single number such a
 bisection returns is where the solver happened to stop converging on that
-day's warm starts.
+day's warm starts. Even a SETTLED misfit at a fixed conductance moves with the
+start: 6.1299 S settled at chi2 38.88 on one probe and 41.92 on two others --
+three chi2 units, on a rule whose margin is 3.84.
 
 ## The admissibility test
 
