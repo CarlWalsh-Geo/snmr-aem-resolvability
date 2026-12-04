@@ -1615,6 +1615,8 @@ function js_payload()
                         string(join([joinpath(basename(dirname(rstrip(d, '/'))),
                                               basename(rstrip(d, '/'))) for d in GATEDIRS],
                                     " + "), " (uniform window)")),
+          ",verified:", (hasproperty(G, :verified) ? (G.verified ? "true" : "false") : "null"),
+          ",vnote:", jstr(hasproperty(G, :verify_note) ? String(G.verify_note) : ""),
           ",rule:", jstr("smoothest rung with chi2 <= $(round(ndata + 3.84, digits=2))"),
           ",mslam:", SMOOTH === nothing ? "null" :
               string("[", join([haskey(SMOOTH, c) && haskey(SMOOTH[c], :lambda2) ?
@@ -3573,7 +3575,8 @@ document.getElementById('prov').innerHTML =
   'SNMR '+D.snmr.src+', '+D.snmr.ndraw.toLocaleString()+' draws'+
   (D.snmr.note ? ' <span class="flag">'+D.snmr.note+'</span>' : '')+' &middot; '+
   'gate '+D.gate.src+', '+Math.pow(10,D.mb[0]).toPrecision(2)+'&ndash;'+
-  Math.pow(10,D.mb[1]).toPrecision(2)+' S/m &middot; '+
+  Math.pow(10,D.mb[1]).toPrecision(2)+' S/m'+
+  (D.gate.verified===false ? ' <span class="flag">not verified: '+(D.gate.vnote||'see the run log')+'</span>' : '')+' &middot; '+
   // which config the porosity, cementation, mg/L per S/m and clay ceiling
   // came from. Flagged when a field page is quoting a synthetic column.
   'petrophysics '+D.pet.src+
@@ -3664,13 +3667,11 @@ mkpath(dirname(OUTF))
 # The banner is emitted from the ARTEFACT's flag, not from a switch on this
 # tool's command line: there is then no way to draw an unverified band as a
 # verified one by forgetting a flag.
-const BANNER = (hasproperty(G, :verified) && !G.verified) ? string(
-    "\n  <div class=\"unver\"><b>This band is UNVERIFIED and must not be quoted.</b> ",
-    "Stage 4 recorded <code>verified = false</code>: ",
-    isempty(G.verify_note) ? "see the run log." :
-        replace(G.verify_note, "&" => "&amp;", "<" => "&lt;", ">" => "&gt;"),
-    " The conductance edges shown were set by extended search after the ",
-    "bracket was lost, not by bisection inside a verified bracket.</div>") : ""
+# NO BANNER. Ruled by the user 4 Dec 2026: the red block at the top of the page
+# "creates a mess". The verification state is still on the page -- as one line
+# in the provenance text under the title, from the artefact's own flag -- so a
+# page built from an unverified gate still says so; it just does not shout.
+const BANNER = ""
 const PAGETITLED = replace(replace(PAGE, "__PAGETITLE__" => COLNAME),
                            "__BANNER__" => BANNER)
 let i = findfirst("</style>", PAGETITLED)
