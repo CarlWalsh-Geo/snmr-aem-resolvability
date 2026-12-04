@@ -111,3 +111,13 @@ sigma_w_mgL = 5000
 # kaolinite or smectite, so clay TYPE is normally inferred from depositional
 # environment. Treat the choice as an assumption to test, not an input you know:
 # it is often the single largest control on whether salinity is recoverable.
+
+[smr]
+# THE SNMR LOOP. The site config's [data.loop].side MUST equal this, and its
+# area_check must equal side^2: Stage 0 refuses a site config that describes a
+# different instrument from the one that made the data ("[data.loop].side = X
+# but the truth file was built with LOOP_SIDE = Y. These are different
+# surveys."). The paper's P columns use 100.0 m; the generator's default when
+# this key is absent is 88.6 m -- which is exactly how a newcomer copying this
+# template and a site config from synth_2P.toml hit that refusal on 5 Dec 2026.
+loop_side = 100.0            # m, square loop side

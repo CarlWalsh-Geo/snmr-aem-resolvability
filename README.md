@@ -351,6 +351,14 @@ the `.dfn` does not match the `.dat`, and if the `.dfn` names no `EPSGCODE` on
 the coordinate fields. Checked against two real deliveries, one with a leading
 record-type marker and one without.
 
+**A site config must describe the instrument that made its data.** Its
+`[data.loop].side` must equal the truth config's `loop_side` (and `area_check`
+its square); Stage 0 refuses otherwise, naming both values. `template.toml`
+now carries `loop_side` for that reason — a column built from the template
+without it took the generator's default of 88.6 m while a site config copied
+from `synth_2P.toml` said 100 m, and the refusal arrived after seven minutes
+of successful stages (5 Dec 2026).
+
 `synthetics/README.md` documents the config schema. The two were merged because
 `src/aem_setup.jl` existed in both and diverged: the noise-seed fix landed in
 one copy and not the other, so every published AEM number came from the wrong
