@@ -181,7 +181,20 @@ midpoint (5.46 S, chi2 35.5, 7 min), then the two bracket nodes the sweeps
 had already solved: 4.02 S again (4 min) and 7.43 S again (10 min, both rungs
 capped). Fourteen minutes per bisection re-deriving what was in hand -- and at
 7.43 S the finder recorded "capped" where the sweep had a settled chi2 >= 300,
-because `chi2_at` re-solves and cannot see the sweep's result.
+because `chi2_at` re-solves and cannot see the sweep's result. And it does
+this on EVERY refinement, not once: three probes per refinement, one of them
+always the ~10 min capped solve at the inadmissible bracket node.
+
+**An edge found this way can be a convergence boundary rather than a misfit
+crossing.** On 2P's `:uniform` upper edge the settled probes read chi2 35.5
+(5.46 S) and 35.8 (5.90 S); every probe at or above 6.37 S hit the step cap and
+returned Inf. Nothing between 35.8 and the 45.84 threshold was ever observed.
+The bisection converges, so the edge is labelled `data`, but strictly it is
+"settled below, capped above", and the 45.84 crossing is inferred, not seen.
+The sweep's settled chi2 >= 300 at 7.43 S says the rise is steep, so the two
+are probably close -- but the three-state rule belongs here too: a probe that
+caps should be INDETERMINATE, and an edge bracketed by an INDETERMINATE probe
+should say so.
 
 ## The admissibility test
 
