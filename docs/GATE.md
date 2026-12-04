@@ -161,6 +161,12 @@ stopped it and not the misfit". Found 4 Dec 2026 when the first single-pass
 run came back with a verified upper edge and a NaN lower one; the rule as first
 written would have marked that NOT VERIFIED and put NaN on the page.
 
+**`--rungs 1,10`** adds λ² values that are swept and saved for the page's
+smoothest-that-fits toggle but kept out of `LAM_SET`, so the band is unchanged.
+With only {0.01, 0.1, 100} the toggle fell back to 0.1 at every node where 100
+did not fit; with five rungs it chooses 10 there. Measured on 2P, 4 Dec: four
+extra sweeps, 65 min wall, band and verdict byte-identical.
+
 **New in the artefact:** `node_capped` and `node_settled`, so a node excluded
 because its solve hit `NSTEPS_MAP` can be told from one the data reject. See
 the caps section below.
