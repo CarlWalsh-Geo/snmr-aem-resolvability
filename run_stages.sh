@@ -28,6 +28,26 @@ case "$RUN_KIND" in smoke|production) ;;
 esac
 
 FORCE=0; DRY=0; REUSE_STALE=0
+# PREFLIGHT: the environment must actually load before an hour of work starts.
+# On a bare Debian on 5 Dec 2026 install.jl had failed (PyCall built against a
+# system python3 with no dev library), yet both dry-runs said "config valid"
+# and "7 stages listed" -- they read TOML and never load a package -- and the
+# real run died at `truth` nine minutes later with "PyCall not properly
+# installed". One `using HiQGA` here costs about twenty seconds and turns that
+# into an immediate, named failure. Skipped under --dry-run, which must keep
+# working on a fresh clone with nothing installed.
+preflight() {
+    julia --project=. -e 'using HiQGA, JLD2' >/dev/null 2>&1 && return 0
+    cat <<EOF
+  !!!   the Julia environment does not load (\`using HiQGA, JLD2\` failed).
+        Run   julia --project=. install.jl   first -- see README, Install.
+        If install.jl itself fails inside PyCall's build with "Couldn't find
+        libpython", the machine has a system python3 without its dev library;
+        run   PYTHON="" julia --project=. install.jl   so PyCall uses Conda's
+        python, which HiQGA uses anyway.
+EOF
+    exit 3
+}
 S4=""; NAME=""   # set by the report block; declared here for set -u
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -263,6 +283,8 @@ run_stage() {
 }
 
 wants() { case " $STAGES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+[ "$DRY" -eq 1 ] || preflight
 
 for s in $STAGES; do
     case "$s" in truth|quicklook|stage1|draws|smrdata|stage2|site|report) ;;

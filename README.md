@@ -43,6 +43,16 @@ floor. Install from
 <https://julialang.org/downloads/> or with `juliaup`; the `Manifest.toml` was
 resolved on 1.12.6.
 
+**If the machine has a system `python3` but not its development library**
+(a bare Debian or Ubuntu, for instance), PyCall's build picks that python up,
+cannot find `libpython`, and fails before HiQGA's build runs. Run
+`PYTHON="" julia --project=. install.jl` so PyCall uses Conda's python — which
+HiQGA uses anyway. Found on a bare container on 5 Dec 2026; CI never sees it
+because its runners ship the development library. A failed first install is
+not retried by `Pkg.instantiate()`: after one, run
+`PYTHON="" julia --project=. -e 'using Pkg; Pkg.build("PyCall")'` and then
+`install.jl` again.
+
 **Budget about fifteen minutes and roughly an hour of CPU** for a first install on
 a machine with no Julia depot. Most of it is Miniconda and matplotlib, pulled in by
 `HiQGA`. Against a depot that already has them, a measured re-install took 37
@@ -189,6 +199,11 @@ julia --project=. tools/make_report.jl --col 2P --stage4 outputs/smoke_2P/stage4
       --truth data/truth_murray2P.jld2 --config configs/smoke_2P.toml \
       --smrdata data/smr_data_murray2PT.jld2 --out figures/report_2P.html
 ```
+
+`tools/check_page.sh`, which the production chain uses to confirm the page
+renders, drives headless Google Chrome and needs it installed; the page itself
+is a standalone HTML file and needs nothing. On a machine without Chrome the
+check says so and the page is still there.
 
 `run_site.jl` runs the gate **serially**. To run it as parallel parts instead —
 the ML-II ladder and the band sweeps together, the evidence sweeps when the
