@@ -813,6 +813,26 @@ function main()
     hi_kind = edgestate(rhi, hi_at_bound)
     elo, ehi = rlo.edge, rhi.edge
     open_lo, open_hi = !rlo.converged, !rhi.converged
+    # AN EDGE THE BISECTION COULD NOT BRACKET BECAUSE THE GRID'S END NODE IS
+    # ADMISSIBLE IS NOT "none" -- IT IS THE MODEL BOUND. On 2P under :uniform
+    # the lowest node, sigma_eff = 0.001 S/m, fits at chi2 = 25.4, so there is
+    # no crossing below it for EdgeFinder to find and it returns NaN with
+    # "bracket lost, extension exhausted". That is the data saying the band
+    # runs to the floor, which is exactly the case edgestate() calls `limit`
+    # ("the limit is what stopped it and not the misfit"). Left as NaN it made
+    # the single-pass rule below fail on isfinite(elo) -- marking a verified
+    # upper edge NOT VERIFIED -- and put edge_lo_C = NaN on the page. The
+    # relative-rule edges are left as they came back; the band uses these.
+    if !isfinite(elo) && SWMIN.good[1] && SWMIN.chi2[1] <= target
+        elo = log10(sb[1]); lo_kind = "limit"; open_lo = true
+        @printf("  lower edge: no crossing above the floor (node 1 fits at chi2 %.2f) -> edge is the model bound\n",
+                SWMIN.chi2[1])
+    end
+    if !isfinite(ehi) && SWMIN.good[end] && SWMIN.chi2[end] <= target
+        ehi = log10(sb[2]); hi_kind = "limit"; open_hi = true
+        @printf("  upper edge: no crossing below the ceiling (node %d fits at chi2 %.2f) -> edge is the model bound\n",
+                length(lt), SWMIN.chi2[end])
+    end
     nlo, nhi = rlo.nsolves, rhi.nsolves
     @printf("  lower edge sigma_eff %.5g S/m  C %.4f S  set by %s [%s]  (%d solves, capped)\n",
             isfinite(elo) ? 10^elo : NaN, isfinite(elo) ? 10^elo*thick : NaN,
