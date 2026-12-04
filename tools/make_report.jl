@@ -1303,7 +1303,13 @@ function smoothest_that_fits(ladder, tabs)
     (d, sort(rough))
 end
 
-const SMOOTH = if !isempty(GATEDIR)
+# --stage4 builds the same per-node ladder read_stage4() documents, so the
+# smoothest-that-fits models come from it exactly as they do for --gatedir.
+# Until 4 Dec 2026 this condition named only GATEDIR, so a page built from the
+# workflow's own gate fell through to the gate_check store, found none, and
+# greyed the toggle -- while printing "per-node rungs: 3 ... so the
+# smoothest-that-fits toggle has something to choose from" two screens up.
+const SMOOTH = if !isempty(GATEDIR) || !isempty(STAGE4F)
     d, rough = smoothest_that_fits(G.ladder, ndata + 3.84)
     @printf("\nSmoothest model that fits (highest lambda2 with chi2 <= %.2f), from the saved ladder\n",
             ndata + 3.84)
