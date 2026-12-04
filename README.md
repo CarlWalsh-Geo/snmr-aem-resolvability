@@ -18,6 +18,20 @@ so defensibly rather than to produce a number. Two properties make that possible
   stage reads only that. `test/test_stage0_roundtrip.jl` checks that the seal
   reproduces the forward operator exactly.
 
+**Where things stand (5 December 2026).** The workflow runs end to end from a
+bare clone and finishes with an HTML page. Stage 4, the gate, is a single pass
+of 16 forced conductances under the `:uniform` constraint (window cells held,
+not constrained), swept at two dampings for the band and at the ML-II damping
+for the evidence, with both edges found by bisection; it can be run as
+independent parallel parts with `run_gate_sp.sh`. The method, the admissibility
+rule, every known defect and the measured bands are in **`docs/GATE.md`** — read
+that before quoting any band. The project handover lives outside the repository
+(it quotes field-derived numbers); `docs/HANDOVER.md` gives its path and
+checksum. The one worked example is the 2P column; its 4 Dec result is a band
+whose upper edge the solver could not resolve to a single number, reported as
+such, and the verdict UNDETERMINED — the same verdict as every earlier run of
+that column.
+
 ## Install
 
 **Julia 1.12.x, not newer.** `[sources]`, which pins an unregistered dependency
@@ -152,11 +166,13 @@ overrides and says the provenance is not this run's.
 
 **Never quote a number from a smoke run.** At 2001 samples the hierarchical
 noise scale runs far above its production value and the gate grid is reduced
-from 16+15 nodes to 4+3, so it is a different answer rather than a smaller one.
+from 16 nodes to 4, so it is a different answer rather than a smaller one.
 For the cheapest honest check on a new column, `STAGES="truth quicklook"` runs
 in about two minutes and reports only whether the inversions fit.
 
-The seven commands it runs, if you would rather drive them yourself:
+The stages it runs, if you would rather drive them yourself (the last one
+builds the page from the gate's own artefact; it is a stage like the others and
+is skipped when the artefact has not changed):
 
 ```bash
 julia --project=. synthetics/scripts/build_truth.jl synthetics/config/confined_aquifer.toml
@@ -168,9 +184,30 @@ julia --project=. tools/smr_data.jl transd --tag 2P --label _smoke
 julia --project=. stages/stage2_snmr.jl --tier typical --conds C2 \
       --tag 2PT --label _smoke --nsamples 2001
 julia --project=. run_site.jl configs/smoke_2P.toml
+julia --project=. tools/make_report.jl --col 2P --stage4 outputs/smoke_2P/stage4_smoke_2P.jld2 \
+      --aemdraws data/aem_draws_2P.jld2 --snmr data/cond_C2_typical2PT.jld2 \
+      --truth data/truth_murray2P.jld2 --config configs/smoke_2P.toml \
+      --smrdata data/smr_data_murray2PT.jld2 --out figures/report_2P.html
 ```
 
-The first four take positional arguments, not flags. Stage 2 runs four chains
+`run_site.jl` runs the gate **serially**. To run it as parallel parts instead —
+the ML-II ladder and the band sweeps together, the evidence sweeps when the
+ladder is done, the two edges when the sweeps are done, then assemble —
+use the driver, then continue from Stage 4b by hand:
+
+```bash
+./run_gate_sp.sh configs/synth_2P.toml outputs/synth_2P/runs/stage4_synth_2P_<stamp>_sp
+for s in stage4_post stage5_quality stage6_verdict; do
+    julia --project=. stages/$s.jl --config configs/synth_2P.toml; done
+```
+
+Each part is an ordinary single-process invocation of `stages/stage4_gate_v2.jl`
+with `--mode` and a shared `--rundir`; a part that dies is rerun alone. On 2P,
+4 Dec 2026, the six 16-node sweeps took 104 minutes wall; the upper edge took
+hours, for reasons `docs/GATE.md` sets out. Wiring the driver into
+`run_stages.sh` as the `site` stage's gate is the next step; it is not done.
+
+The first four commands take positional arguments, not flags. Stage 2 runs four chains
 and four ensembles whatever you ask for: `stage2_snmr.jl` holds both as
 constants and reads no flag for either, so a `--nchains 2` on that line is
 accepted and ignored. This README and `run_site.jl` both printed one until
@@ -178,8 +215,8 @@ accepted and ignored. This README and `run_site.jl` both printed one until
 
 That reaches a verdict table. It is **not a result** — 2001 samples and 50 draws
 moved the Stage 5 TDS median by 50% between two machines — but every stage runs
-and every file path is exercised. Reckon on 45 minutes to an hour and a half,
-nearly all of it Stage 4.
+and every file path is exercised. Reckon on an hour or two, nearly all of it
+Stage 4.
 
 ### Running Stages 1 and 2 yourself
 
@@ -315,9 +352,10 @@ defeated by a reviewer, sixteen times in total.
 | 1 | trans-dimensional AEM conductivity posterior | ~3.5 h |
 | 2 | SNMR water-content posterior on the Stage 1 median kernel | hours |
 | 3 | the pre-registered interval and the water criterion | minutes |
-| 4 | the admissible conductance band, the clay-free bound, the floor | ~1 h |
+| 4 | the admissible conductance band (16 nodes, `:uniform`, edges by bisection), the clay-free bound, the floor | ~2 h sweeps + edges; parallel via `run_gate_sp.sh` |
 | 5 | pore-water salinity under the Stage 0 priors | minutes |
 | 6 | the verdict table | seconds |
+| report | the HTML page from the Stage 4 artefact; fingerprinted on it | a minute |
 
 ## The examples
 

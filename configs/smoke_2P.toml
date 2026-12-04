@@ -79,5 +79,9 @@ dir = "outputs/smoke_2P"   # see the note on `name`: never the production dir
 # lambda-squared sweep and a bisection PER node, so --nsamples does nothing to
 # it and there is no fast mode; this only shortens it.
 [gate]
-n_nodes_coarse = 4      # production: 16
-n_nodes_fine   = 3      # production: 15
+n_nodes = 4             # production: 16. Since 4 Dec 2026 grid_mode is
+                        # single_pass, which reads n_nodes; the two-pass keys
+                        # n_nodes_coarse/n_nodes_fine that stood here were not
+                        # read any more, so a smoke inherited the production 16
+                        # nodes and ran for hours. A smoke grid is a smoke grid:
+                        # never quote a number from it.
