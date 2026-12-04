@@ -3635,6 +3635,7 @@ function buildKey(){ document.getElementById('key').innerHTML=
   '<span><i style="background:'+PAL().p50+'"></i>median</span>'+
   '<span><i style="background:'+PAL().ptl+';height:3px"></i>p05 p95 dashed</span>'+
   '<span><i style="background:'+PAL().tru+';outline:1px solid '+css('--rule')+'"></i>true</span>'+
+  '<span><i style="background:'+HLCOL().lo+';height:3px"></i>lowest allowed, dotted</span>'+
   '<span><i style="background:'+HLCOL().hi+';height:3px"></i>upper edge, dashed</span>'+
   '<span><i style="background:'+PAL().fam+'"></i>other allowed models</span>'+
   (FIGLIKE()?'':'<span><i style="background:transparent;border:1.6px solid '+PAL().lim+';outline:1px solid '+css('--rule')+';height:8px;width:8px;border-radius:50%"></i>on a stated limit</span>')+
