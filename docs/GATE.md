@@ -112,6 +112,52 @@ lambda2 is kept, so the page can show both the **lowest-misfit** model and the
 (`sigma_bounds = [0.001, 10.0] S/m`, 0.267 dex apart) locates the reachable
 range from bound occupancy, then `n_nodes_fine = 15` nodes span it.
 
+## The grid, as run from 4 Dec 2026: one pass, in parallel
+
+The two-pass grid above is what produced every band before 4 Dec 2026 and is
+still selectable (`grid_mode = "two_pass"`). From 4 Dec the production setting
+is `grid_mode = "single_pass"`, `n_nodes = 16`, for two reasons measured on
+that day:
+
+1. **Pass 2 bought no resolution.** The edges come from bisection between
+   nodes, so interior density does not move them. On the 4 Dec `:uniform` run
+   pass 2's spacing came out at 0.2857 dex, *coarser* than pass 1's 0.267,
+   because under `:uniform` the window cells cannot sit on a bound and pass 1's
+   reachable-range rule saw nothing to exclude. 90 of ~240 solves re-swept the
+   same range.
+2. **The verification failure was structural to having two passes.** Pass 1
+   bracketed at `lambda_hat`, pass 2 priced at `LAM_SET`, and a node admissible
+   under one was not under the other. With one grid there is no second opinion
+   to disagree with.
+
+**The single pass:** 16 nodes evenly spaced in log sigma from the model bounds
+(0.001 to 10 S/m, 0.267 dex apart). Each node is solved at every `LAM_SET`
+rung forward and backward (`best_of` per node), plus forward and backward at
+`lambda_hat` for `stage4_post`'s evidence calculation, which is kept out of the
+band. Both edges are then bisected from the grid's bracket as before.
+
+**Run as independent parts** (`run_gate_sp.sh`): the parts are ordinary
+single-process invocations of the same script, `--mode ladder | sweep | edges
+| assemble`, writing to one shared run folder (`parts/`). The ladder and the
+four `LAM_SET` sweeps start together; the two `lambda_hat` sweeps when the
+ladder is done; the two edges when the `LAM_SET` sweeps are done; `assemble`
+reads everything, writes the artefact in the same schema and publishes it. No
+`Distributed`, nothing serialised to workers: a part that dies is rerun alone.
+`OPENBLAS_NUM_THREADS=1`, because the 6 BLAS threads a process otherwise takes
+buy nothing on 65x65 systems and two processes already saturated 12 cores.
+
+**Verification, single pass:** the upper edge was set by the data, by a
+converged bisection, inside the model bounds (`edge_hi_kind == "data"`). The
+lower edge is reported, not required; its search is budget-capped because it
+is not an acceptance criterion.
+
+**New in the artefact:** `node_capped` and `node_settled`, so a node excluded
+because its solve hit `NSTEPS_MAP` can be told from one the data reject. See
+the caps section below.
+
+**Cost:** the longest sweep plus the upper edge. Measured 4 Dec on the 3-node
+smoke, all six sweeps finished in 25 minutes wall. Production is 16 nodes.
+
 ## The admissibility test
 
 A node is **admissible** when its lowest achievable misfit satisfies
