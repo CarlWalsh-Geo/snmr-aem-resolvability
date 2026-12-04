@@ -354,7 +354,11 @@ sigma_bounds = [1e-3, 10.0]   # S/m. The solver's clamp; the coarse grid's span.
 #   outermost reachable COARSE node, up to one coarse step away. So a band edge
 #   landing on a fine-grid end is reported OPEN, and the coarse step is quoted
 #   as the uncertainty on where that edge really is.
-grid_mode      = "two_pass"   # "two_pass" | "single_pass"
+grid_mode      = "single_pass" # "two_pass" | "single_pass". single_pass since 4 Dec
+                               # 2026: pass 1 bracketed at lambda-hat and pass 2
+                               # priced at LAM_SET, and the two disagreed about a
+                               # node, which is what broke verification. One
+                               # grid, bisected edges, nothing to disagree.
 n_nodes_coarse = 16           # integer, pass 1, bound to bound
 n_nodes_fine   = 15           # integer, pass 2, inside the reachable range
 #   8 coarse nodes was too few: on column 3P it bracketed 0.571 dex when the
@@ -365,7 +369,11 @@ n_nodes_fine   = 15           # integer, pass 2, inside the reachable range
 #   bracketed by several nodes.
 #   With the edges located by BISECTION the fine grid no longer has to resolve
 #   them, so it drops to 15 nodes and the saving stands.
-n_nodes        = 41           # integer, used only when grid_mode = "single_pass"
+n_nodes        = 16           # integer, used only when grid_mode = "single_pass".
+                              # 41 (0.1 dex) until 4 Dec 2026; the edges come
+                              # from bisection, so node density buys nothing
+                              # there, and 16 is the density the coarse pass
+                              # already used.
 n_fine         = 800          # integer, interpolation nodes for p(C)
 # EXCLUDE ANY NODE WITH A CELL ON A BOUND. The cheapest way to reach a
 # target conductance is a uniform sigma, so nodes near the bounds cannot
