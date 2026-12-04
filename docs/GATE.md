@@ -217,6 +217,19 @@ day's warm starts. Even a SETTLED misfit at a fixed conductance moves with the
 start: 6.1299 S settled at chi2 38.88 on one probe and 41.92 on two others --
 three chi2 units, on a rule whose margin is 3.84.
 
+**And EdgeFinder cannot declare such an edge located.** Its test
+(`bisect_upper!`) needs two consecutive refinements in which the edge moved
+less than `dex_tol` AND the re-solved bracket nodes' chi2 changed less than
+`chi_tol = 0.5`. A capped probe is `Inf`, so the second condition is never met
+while the upper bracket is a cap; the streak never reaches 2, the search runs to
+`maxref` (`edge_max_iter = 12`) and returns `converged = false`, which the gate
+records as `edge_hi_kind = "search"` and `verified = false`. On 2P, 4 Dec, the
+bracket was 0.002 dex wide after 25 probes and the finder kept going. That
+outcome is correct -- the data were never seen to cross 45.84 -- but the hour
+spent confirming it was not. Either terminate on `dex_tol` alone when the upper
+bracket is `Inf` and label the edge INDETERMINATE, or retry capped probes from
+another start before they are allowed to stand as a bracket.
+
 ## The admissibility test
 
 A node is **admissible** when its lowest achievable misfit satisfies
