@@ -196,6 +196,17 @@ are probably close -- but the three-state rule belongs here too: a probe that
 caps should be INDETERMINATE, and an edge bracketed by an INDETERMINATE probe
 should say so.
 
+**And capping is warm-start dependent, so it is not a property of C at all.**
+Later in the same bisection the finder re-solved 5.4633 S a third time, from a
+different start, and it CAPPED -- after settling at chi2 35.5 and 35.1 on the
+first two. The same conductance is "admissible" or "excluded" depending on
+where the solver started. EdgeFinder keeps the best chi2 per abscissa so the
+bracket survived, but the edge it converges to is where the solver gets
+unreliable, not where the misfit crosses the threshold. **Quote this run's
+upper edge as an interval**: admissible at >= 5.90 S (settled, 35.8), rejected
+at <= 7.43 S (settled on the sweep, >= 300). A capped probe should be retried
+from another start before it is allowed to move an edge.
+
 ## The admissibility test
 
 A node is **admissible** when its lowest achievable misfit satisfies
