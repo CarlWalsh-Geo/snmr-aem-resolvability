@@ -165,8 +165,16 @@ written would have marked that NOT VERIFIED and put NaN on the page.
 because its solve hit `NSTEPS_MAP` can be told from one the data reject. See
 the caps section below.
 
-**Cost:** the longest sweep plus the upper edge. Measured 4 Dec on the 3-node
-smoke, all six sweeps finished in 25 minutes wall. Production is 16 nodes.
+**Cost:** the longest sweep plus the upper edge. Measured 4 Dec on 2P
+production, 16 nodes: ML-II ladder 10 min; all six sweeps done at 104 min wall
+(the lambda2 = 0.01 backward sweep is the straggler every time — it starts at
+the 160 S end and pays a capped solve plus cold retry, ~12 min, on each of the
+five absurd top nodes before reaching anything fittable); the upper edge more
+than an hour after that, because it runs two bisections (absolute and relative
+rule) of ~6 refinements at two rungs each. Levers, in order: do not cold-retry
+a node whose capped chi2 is already far above the threshold; drop the
+relative-rule bisection from the parallel path (it is recorded for comparison
+only); loosen `edge_tol` from 0.005 toward EdgeFinder's own 0.02 default.
 
 ## The admissibility test
 
