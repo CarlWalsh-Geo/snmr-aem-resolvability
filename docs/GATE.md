@@ -496,6 +496,20 @@ nodes 7–8. `:uniform` did narrow the top against both `:cond` rows, as
 predicted. Archived with checksums at
 `field_archive/synth_2P_uniform_singlepass_20261204/`.
 
+**Is the `:uniform` row a worse result than the 2 Dec row?** The verdicts are
+identical (interval PASS multimodal, water PASS uninformative, salinity
+UNDETERMINED, OVERALL UNDETERMINED) and so is the Stage 5 TDS estimate. The
+band is nominally 0.12 dex wider, and all of that is the lower edge: the 2 Dec
+two-pass fine grid's lowest node was 0.0296 S, so its "closed" lower edge was
+the grid's own bottom; the single-pass grid reaches the 0.016 S model floor and
+the data admit it. Measured from 0.0296 S the 4 Dec band is 2.32 dex —
+narrower. The upper edge came down 0.15 dex, and with it the data-only TDS
+bound, 48,647 → 34,052 mg/L. The 2 Dec "verified = yes" was the two-pass
+end-node assertion, which never asked whether the upper edge was set by the
+data; the 4 Dec "verified = no" is a stricter test the earlier gate did not
+apply, failing on a solver limitation (step caps near the edge) that was present
+in every run and visible in none until the probes were logged.
+
 ## Files
 
 | path | what |
