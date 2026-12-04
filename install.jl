@@ -99,6 +99,14 @@ using Pkg
 # README said "a red `Error building HiQGA` scrolling past is the normal path";
 # on these depots it does not scroll past, because this swallowed it.
 const STEP1 = Ref{Union{Nothing,Exception}}(nothing)
+# PYTHON="" BEFORE ANYTHING BUILDS. PyCall's build picks up whatever `python3`
+# is on PATH; on a bare Debian (5 Dec 2026) that was the system 3.11 with no
+# development library, and the build died with "Couldn't find libpython" BEFORE
+# HiQGA's build -- the one this script expects to fail -- ever ran. An empty
+# PYTHON makes PyCall use Conda's python, which is the python HiQGA's build
+# installs and uses anyway, so there is one python rather than two. CI never
+# saw the failure because its runners ship libpython3-dev.
+ENV["PYTHON"] = ""
 try
     Pkg.instantiate()
     @info "instantiate completed with no workaround needed"
@@ -114,6 +122,18 @@ catch e
         for l in ls[max(end - 13, 1):end]
             println("    | ", l)
         end
+    end
+end
+
+# A FAILED FIRST ATTEMPT IS NOT RETRIED BY instantiate(). It skips a build it
+# has already tried, so a second run went straight to "PyCall not properly
+# installed. Please run Pkg.build("PyCall")" and stopped at step 2 exactly as
+# the first had. Do what that message says, here, so one command is enough on
+# the second run as well as the first.
+let ok = try; @eval using PyCall; true; catch; false; end
+    if !ok
+        @info "step 1b/4  PyCall did not load; building it on Conda's python (a failed earlier build is not retried by instantiate)"
+        Pkg.build("PyCall")
     end
 end
 
