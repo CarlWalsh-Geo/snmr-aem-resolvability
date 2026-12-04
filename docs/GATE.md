@@ -174,7 +174,14 @@ than an hour after that, because it runs two bisections (absolute and relative
 rule) of ~6 refinements at two rungs each. Levers, in order: do not cold-retry
 a node whose capped chi2 is already far above the threshold; drop the
 relative-rule bisection from the parallel path (it is recorded for comparison
-only); loosen `edge_tol` from 0.005 toward EdgeFinder's own 0.02 default.
+only); loosen `edge_tol` from 0.005 toward EdgeFinder's own 0.02 default;
+and stop EdgeFinder re-solving the two bracket nodes before it bisects. With
+per-probe logging (4 Dec) the first three probes of 2P's upper edge were the
+midpoint (5.46 S, chi2 35.5, 7 min), then the two bracket nodes the sweeps
+had already solved: 4.02 S again (4 min) and 7.43 S again (10 min, both rungs
+capped). Fourteen minutes per bisection re-deriving what was in hand -- and at
+7.43 S the finder recorded "capped" where the sweep had a settled chi2 >= 300,
+because `chi2_at` re-solves and cannot see the sweep's result.
 
 ## The admissibility test
 
