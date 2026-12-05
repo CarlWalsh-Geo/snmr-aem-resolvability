@@ -544,6 +544,56 @@ data; the 4 Dec "verified = no" is a stricter test the earlier gate did not
 apply, failing on a solver limitation (step caps near the edge) that was present
 in every run and visible in none until the probes were logged.
 
+## Where the gate stands, 6 December 2026: robust at the nodes, indeterminate at the edge, and one flag that says too little
+
+**Robust:** the band's definition (forced conductance exact by construction and
+checked to 1e-8 at every node; the minimum over the light rungs from both
+directions; a deterministic ML-II that reproduces to three decimals); the
+classification at the grid nodes (2P's verdict identical across three gate
+versions; audits match page to artefact node for node); the reporting (the
+gate says when it has not located an edge, and the page repeats it); and the
+workflow around it (provenance, preflight, bare-clone runs of 2P and 3P to a
+page). **Not robust:** the single number carried as the upper edge. In both
+production runs it is where the solver stopped converging from the warm starts
+it happened to get — the same conductance settled at chi2 12,391 three times
+and at 32 once on 3P; capped twice and then fitted on 2P; and on a coarse grid
+the search edge landed below the truth. **Inefficient for the same reason:**
+a probe that hits the step cap is treated as a rejection, so the finder
+bisects between "fits" and "ran out of steps", never converges, runs to its
+iteration cap, and that is where 10–19 hours of a column's gate go.
+
+**"Not converged" does not mean "not verified".** The single `verified` flag
+conflates two claims:
+
+- **A — the edge is located to `edge_tol` (0.005 dex).** Not verified on 2P or
+  3P, and non-convergence is exactly the right reason: the bisection never saw
+  chi2 cross the threshold.
+- **B — the band is bracketed by solves we trust.** On 2P this IS verified by
+  the gate's own record: 6.17 S fitted (settled, chi2 39.8) and 7.43 S was
+  rejected (settled, chi2 300–432, from three different starts). The crossing
+  lies in that 0.08 dex. For a band 2.5 dex wide that is a good, verified
+  result, and it is what gets quoted.
+
+The gate withholds "verified" for failing a *precision* target and reports it
+as if the *measurement* had failed. The rule should be two-level:
+
+| level | condition | 2P | 3P |
+|---|---|---|---|
+| **verified as an interval** | admissible end settled; rejected end settled **from ≥ 2 starts** (a single settled chi2 can be a local minimum 270× the threshold) | 6.17 – 7.43 S, **0.08 dex** | 0.3447 – 1.177 S, 0.53 dex (0.4019 S rejected once only, so it does not count) |
+| **verified as an edge** | the bisection converged to `edge_tol` | no | no |
+
+Implementing it is small: the artefact already holds every probe's chi2 and
+settledness; `edge_hi_kind` gains a third value and `edge_hi_interval` the
+pair. Not done as of this writing; the quoted bands above were read off the
+logs by hand.
+
+**One fix for both faults.** Treat a capped probe as INDETERMINATE, retry it
+from another start before it may bracket anything, and stop re-solving the
+bracket nodes every round. The edge becomes determined (level B at least, A
+usually) and cheap (~30 min instead of 4–10 h). With the parallel driver wired
+into the workflow and `--norel` the default, a 16-node column is ~2.5 h
+instead of 19. That is the first thing to do.
+
 ## Files
 
 | path | what |
