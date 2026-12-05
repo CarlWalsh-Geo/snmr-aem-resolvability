@@ -223,6 +223,16 @@ day's warm starts. Even a SETTLED misfit at a fixed conductance moves with the
 start: 6.1299 S settled at chi2 38.88 on one probe and 41.92 on two others --
 three chi2 units, on a rule whose margin is 3.84.
 
+**And on a coarse grid the search edge can land below the truth.** The 4P
+bare-machine smoke (5 Dec 2026, 4 nodes, not quotable) chose the window
+4.25–22.25 m — the aquifer, almost exactly — where the truth's conductance is
+0.627 S; the gate's upper edge came back at 0.427 S, `search [not converged]`,
+`verified = false`. The truth sits above the reported upper edge. Not a
+contradiction: a search edge is where the solver stopped converging, not where
+chi2 crossed 45.84, and here it stopped below the truth. A `search` upper edge
+must be read as indeterminate, and a verdict built on it would be wrong in the
+direction of claiming more resolution than the data have.
+
 **And EdgeFinder cannot declare such an edge located.** Its test
 (`bisect_upper!`) needs two consecutive refinements in which the edge moved
 less than `dex_tol` AND the re-solved bracket nodes' chi2 changed less than

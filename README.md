@@ -230,8 +230,13 @@ accepted and ignored. This README and `run_site.jl` both printed one until
 
 That reaches a verdict table. It is **not a result** — 2001 samples and 50 draws
 moved the Stage 5 TDS median by 50% between two machines — but every stage runs
-and every file path is exercised. Reckon on an hour or two, nearly all of it
-Stage 4.
+and every file path is exercised. Reckon on an hour or two for the five upstream stages
+plus the sweeps; **the edge bisection can then run for hours even on the
+4-node smoke grid**, because every probe near the edge is a capped solve and
+the finder cannot converge on a capped bracket (see `docs/GATE.md`, "the
+solver's caps"). On a bare container on 5 Dec 2026 the smoke's site stage took
+twelve hours, almost all of it the edges. Until that is fixed, a smoke proves
+the paths run; it does not prove them quick.
 
 ### Running Stages 1 and 2 yourself
 
