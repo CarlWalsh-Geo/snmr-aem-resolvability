@@ -906,9 +906,43 @@ function read_stage4(path)
         (ol || oh) && @printf("  edges OPEN: lower %s, upper %s\n", ol, oh)
     end
     mb = collect(Float64, P["sigma_bounds"]) |> x -> [log10(x[1]), log10(x[2])]
+    # EVERYTHING THE MISFIT-VS-CONDUCTANCE PANEL NEEDS TO SHOW THE EVIDENCE
+    # RATHER THAN A VERDICT. Ruled by the user 6 Dec 2026: "plot misfit vs
+    # conductance and the models and let the user decide." So, per node: did the
+    # best solve settle or hit the step cap (a capped chi2 is an upper bound);
+    # per rung: the chi2 curve each lambda2 produced, so the reader sees the
+    # minimum being taken; the artefact's own two edges; and the edge finder's
+    # probes, which are the only record of what happened BETWEEN nodes. The
+    # probes come from a sidecar `edge_probes*.txt` beside the artefact
+    # ("n C chi2|capped/unsettled" per line, scraped from the run log until the
+    # gate saves them itself), because nothing else kept them.
+    goodv = haskey(P, "node_settled") ? collect(Bool, P["node_settled"]) :
+            haskey(P, "node_good") ? collect(Bool, P["node_good"]) : fill(true, length(Cg))
+    capv  = haskey(P, "node_capped") ? collect(Bool, P["node_capped"]) : fill(false, length(Cg))
+    rungs = Dict{String,Vector{Float64}}()
+    for (k, W) in SW
+        hasproperty(W, :chi2) || continue
+        rungs[String(k)] = [Float64(x) for x in W.chi2]
+    end
+    edges = (lo = get(P, "edge_lo_C", NaN), hi = get(P, "edge_hi_C", NaN),
+             lo_kind = String(get(P, "edge_lo_kind", "")), hi_kind = String(get(P, "edge_hi_kind", "")))
+    probes = NamedTuple{(:n, :C, :chi2, :capped),Tuple{Int,Float64,Float64,Bool}}[]
+    for f in filter(f -> startswith(f, "edge_probes") && endswith(f, ".txt"), readdir(dirname(path)))
+        for ln in eachline(joinpath(dirname(path), f))
+            t = split(strip(ln)); length(t) == 3 || continue
+            n = tryparse(Int, t[1]); c = tryparse(Float64, t[2]); n === nothing || c === nothing && continue
+            capped = startswith(t[3], "capped"); x = capped ? NaN : something(tryparse(Float64, t[3]), NaN)
+            push!(probes, (n = n, C = c, chi2 = x, capped = capped))
+        end
+    end
+    isempty(probes) || @printf("  edge probes: %d read from sidecar(s) beside the artefact (%d capped)\n",
+                               length(probes), count(p -> p.capped, probes))
     (nodes = nodes, ladder = ladder, mbounds = mb, ndata = nd,
      chiref = minimum(v.chi2 for v in values(nodes)), thick = L,
-     unsolved = Tuple{Float64,String}[], verified = ver, verify_note = note)
+     unsolved = Tuple{Float64,String}[], verified = ver, verify_note = note,
+     settled = Dict(round(Cg[i], digits = 6) => goodv[i] for i in eachindex(Cg)),
+     capped = Dict(round(Cg[i], digits = 6) => capv[i] for i in eachindex(Cg)),
+     rungs = rungs, rung_C = [round(c, digits = 6) for c in Cg], edges = edges, probes = probes)
 end
 
 const STAGE4F = arg("stage4", "")
@@ -1617,6 +1651,16 @@ function js_payload()
                                     " + "), " (uniform window)")),
           ",verified:", (hasproperty(G, :verified) ? (G.verified ? "true" : "false") : "null"),
           ",vnote:", jstr(hasproperty(G, :verify_note) ? String(G.verify_note) : ""),
+          # the evidence behind the band, for the misfit-vs-conductance panel
+          ",settled:", hasproperty(G, :settled) ? string("[", join([get(G.settled, c, true) ? "1" : "0" for c in Cs], ","), "]") : "null",
+          ",capped:",  hasproperty(G, :capped)  ? string("[", join([get(G.capped,  c, false) ? "1" : "0" for c in Cs], ","), "]") : "null",
+          ",rungs:", hasproperty(G, :rungs) && !isempty(G.rungs) ?
+              string("{", join([string(jstr(k), ":", jarr(v)) for (k, v) in sort(collect(G.rungs), by = kv -> parse(Float64, kv[1]))], ","), "}") : "null",
+          ",rungC:", hasproperty(G, :rung_C) ? jarr(G.rung_C) : "null",
+          ",edges:", hasproperty(G, :edges) ?
+              string("{lo:", jnum(G.edges.lo), ",hi:", jnum(G.edges.hi), ",lokind:", jstr(G.edges.lo_kind), ",hikind:", jstr(G.edges.hi_kind), "}") : "null",
+          ",probes:", hasproperty(G, :probes) && !isempty(G.probes) ?
+              string("[", join([string("{n:", p.n, ",C:", jnum(p.C), ",chi2:", jnum(p.chi2), ",capped:", p.capped ? "true" : "false", "}") for p in G.probes], ","), "]") : "null",
           ",rule:", jstr("smoothest rung with chi2 <= $(round(ndata + 3.84, digits=2))"),
           ",mslam:", SMOOTH === nothing ? "null" :
               string("[", join([haskey(SMOOTH, c) && haskey(SMOOTH[c], :lambda2) ?
@@ -2597,6 +2641,39 @@ function drawChi(TGT){
   g.save(); g.translate(11,(y0+y1)/2); g.rotate(-Math.PI/2);
   g.textAlign='center'; g.textBaseline='middle'; g.fillText('min '+String.fromCharCode(967)+String.fromCharCode(178),0,0); g.restore();
   g.save(); g.beginPath(); g.rect(x0,y0-2,x1-x0,y1-y0+2); g.clip();
+  // THE EVIDENCE, NOT JUST THE VERDICT. Ruled by the user 6 Dec 2026: plot
+  // misfit against conductance and the models and let the reader decide.
+  // Under the minimum curve, each lambda2 rung's own curve, faint, so the
+  // minimum can be seen being taken; the edge finder's probes, which are the
+  // only record of what happened BETWEEN nodes; and the artefact's two edges.
+  if(D.gate.rungs && D.gate.rungC){
+    const ks=Object.keys(D.gate.rungs).sort((a,b)=>+a-+b);
+    g.save(); g.globalAlpha=0.35; g.lineWidth=1; g.setLineDash([2,3]);
+    ks.forEach((k,j)=>{ const v=D.gate.rungs[k]; g.strokeStyle=css('--mute'); g.beginPath(); let on=false;
+      D.gate.rungC.forEach((c,i)=>{ const y=v[i]; if(y===null||!isFinite(y)){on=false;return;}
+        const px=X(c),py=Y(Math.min(y,cmax+6)); on?g.lineTo(px,py):g.moveTo(px,py); on=true; });
+      g.stroke(); });
+    g.restore();
+  }
+  if(D.gate.probes){
+    g.save(); g.lineWidth=1.1;
+    D.gate.probes.forEach(p=>{ const px=X(p.C); if(px<x0||px>x1) return;
+      if(p.capped){ g.strokeStyle=css('--hot'); g.globalAlpha=.7;      // ran out of steps: an upper bound, drawn as a tick at the top
+        g.beginPath(); g.moveTo(px,y0+2); g.lineTo(px,y0+9); g.stroke();
+      } else { const py=Y(Math.min(p.chi2,cmax+6)); g.strokeStyle=css('--acc2'); g.globalAlpha=.9;   // settled probe: a small x
+        g.beginPath(); g.moveTo(px-3,py-3); g.lineTo(px+3,py+3); g.moveTo(px-3,py+3); g.lineTo(px+3,py-3); g.stroke(); } });
+    g.restore();
+  }
+  if(D.gate.edges){
+    g.save(); g.lineWidth=1.4; g.font=FS(9)+'px ui-monospace,monospace'; g.textBaseline='bottom';
+    [['lo',D.gate.edges.lo,D.gate.edges.lokind],['hi',D.gate.edges.hi,D.gate.edges.hikind]].forEach(([w,c,k])=>{
+      if(c===null||!isFinite(c)) return; const px=X(c); if(px<x0||px>x1) return;
+      g.strokeStyle = k==='data' ? css('--acc') : css('--hot'); g.setLineDash(k==='data'?[]:[3,3]);
+      g.beginPath(); g.moveTo(px,y1); g.lineTo(px,y1-14); g.stroke(); g.setLineDash([]);
+      g.fillStyle=g.strokeStyle; g.textAlign = w==='lo' ? 'left' : 'right';
+      g.fillText('edge: '+(k||'?'), px+(w==='lo'?3:-3), y1-15); });
+    g.restore();
+  }
   g.strokeStyle=css('--acc'); g.lineWidth=1.8; g.beginPath();
   C.forEach((c,i)=>{const px=X(c),py=Y(chiOf(i)); i?g.lineTo(px,py):g.moveTo(px,py);});
   g.stroke();
@@ -2606,10 +2683,20 @@ function drawChi(TGT){
       g.beginPath(); g.moveTo(px,py-4); g.lineTo(px+4,py); g.lineTo(px,py+4); g.lineTo(px-4,py);
       g.closePath(); g.fillStyle=C_FB; g.fill();
       g.lineWidth=1; g.strokeStyle=css('--panel'); g.stroke();
+    } else if(D.gate.capped && D.gate.capped[i]){   // hit the step cap: chi2 is an upper bound, so hollow
+      g.beginPath();g.arc(px,py,3.2,0,6.284);
+      g.lineWidth=1.4; g.strokeStyle=D.gate.adm[i]?css('--acc'):css('--mute'); g.stroke();
     } else {
       g.beginPath();g.arc(px,py,2.6,0,6.284);
       g.fillStyle=D.gate.adm[i]?css('--acc'):css('--mute');g.fill();
     }});
+  // one line of key, so hollow/x/tick are not a puzzle
+  if(D.gate.probes||D.gate.capped){
+    g.save(); g.font=FS(8.5)+'px ui-monospace,monospace'; g.fillStyle=css('--mute');
+    g.textAlign='right'; g.textBaseline='bottom';
+    g.fillText('filled: settled   hollow: hit the step cap (upper bound)   x: edge probe   tick: capped probe', x1-2, y1-2);
+    g.restore();
+  }
   g.restore();
   // nodes off the top, each with its own value
   g.fillStyle=css('--mute'); g.font=FS(9)+'px ui-monospace,monospace';
