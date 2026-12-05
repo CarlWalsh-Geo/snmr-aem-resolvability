@@ -422,8 +422,10 @@ truth `.jld2` embeds the Julia version string and a serialised `Dict`, so its
 SHA-256 differs between machines and between Julia patch versions while every
 number is identical — measured on three machines and two patch versions.
 
-The config and noise-seed tests run anywhere. The four integration tests need stage
-outputs and skip, loudly, without them.
+The config and noise-seed tests run anywhere. The integration tests need stage
+outputs and skip, loudly, without them -- eleven files carry a skip of that kind
+as of 6 Dec 2026, so a count here would go stale; the suite's own summary names
+each one it skipped.
 
 ## Figures
 
