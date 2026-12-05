@@ -137,7 +137,7 @@ function main()
         "loop_turns" => get(get(d, "loop", Dict()), "turns", 1),
         "site_name" => cfg["name"], "site_label" => cfg["label"],
         "column" => d["column"], "parent" => get(d, "parent", ""), "role" => info.role,
-        "config_source" => cfg["_source"],
+        "config_source" => cfg["_source_rel"],   # relative: never a home path into an artefact
         # NOT a SHA, despite the key names: these are Julia`s 64-bit hash(),
         # which is not reproducible outside Julia and is not guaranteed stable
         # across Julia versions. A reviewer flagged both names as misleading.

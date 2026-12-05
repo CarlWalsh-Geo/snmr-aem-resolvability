@@ -67,6 +67,11 @@ jobs:
 
       - name: tests
         run: julia --project=. test/runtests.jl
+      - name: no absolute local paths in tracked files (binary fixtures included)
+        run: |
+          if git grep -nE '/hom[e]/[a-z]|/User[s]/[a-z]|/tmp/claud[e]' -- . ; then
+            echo "FAIL: a tracked file carries an absolute local path"; exit 1; fi
+          echo "none"
 
       - name: build a truth column
         run: julia --project=. synthetics/scripts/build_truth.jl synthetics/config/confined_aquifer.toml

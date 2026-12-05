@@ -401,7 +401,7 @@ function main()
     odir  = RunOut.run_dir(obase, "stage3", cfg["name"])
     jldsave(joinpath(odir, "stage3_$(cfg["name"]).jld2");
         column = d["column"], parent = get(d, "parent", ""), role = info.role,
-        config_source = cfg["_source"], ensemble = basename(epath),
+        config_source = cfg["_source_rel"], ensemble = basename(epath),
         m_prior = info.m_prior,
         interval_spec = (Lmin = Lmin, Lmax = Lmax, dmin = dmin, dmax = dmax, step = step),
         water_value = wval, ndraws = nd,

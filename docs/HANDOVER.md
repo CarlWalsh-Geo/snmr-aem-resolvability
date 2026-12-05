@@ -13,12 +13,16 @@ document went where the field data already lives.
 ## Where it is
 
 ```
-/home/symo/Documents/GA/field_archive/HANDOVER_20261202.md
+field_archive/HANDOVER_20261202.md
 ```
 
-`206,200 bytes`, `32,385` words, 38 findings in 7 sections plus a dated
+`field_archive/` is a sibling of the repository checkout on the project machine,
+not a path in this repository and not a path anyone else has. Until 6 Dec 2026
+this file quoted the maintainer's absolute home path here; it should never have.
+
+`207,722 bytes`, `32,616` words, 38 findings in 7 sections plus a dated
 addendum of 4–6 December 2026 at the top, which supersedes the sections it contradicts.
-SHA-256 `08da25723ee49d69dc1445c3a505ae7c8fa7650facdde4aa1669f4f37018fc3e`.
+SHA-256 `f4d83ce38aaa0a9dd227fce98a1da5fcb2f001cd8e20e7cbcfff21d3eb6e7490`.
 
 Alongside it in the same folder:
 

@@ -12,8 +12,8 @@
 # reason)? The two must be labelled differently and are not at present.
 using JLD2, Printf
 
-const P = "/home/symo/Documents/GA/AEM_SMR_Resolvability_Quickrun/outputs"
-const HERE = normpath(@__DIR__)
+const HERE = normpath(@__DIR__); const ROOT = normpath(joinpath(HERE, ".."))
+const P = joinpath(ROOT, "outputs")     # relative to the repository (absolute until 6 Dec 2026)
 mkpath(joinpath(HERE, "results"))
 
 "Nodes, chi2, solver flags for one column, from whichever record the file has."

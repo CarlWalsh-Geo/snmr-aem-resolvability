@@ -6,6 +6,7 @@ module SiteConfig
 using TOML
 
 export loadconfig, resolve, assertvalid, LITHOLOGY_M
+const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
 
 const SCHEMA_SUPPORTED = (1,)
 
@@ -36,6 +37,13 @@ function resolve(path::AbstractString; seen = String[])
     isfile(ap) || error("config not found: $ap")
     cfg = TOML.parsefile(ap)
     cfg["_source"] = ap
+    # WHAT GETS RECORDED. `_source` is the absolute path, needed here to read the
+    # file and follow `extends`. `_source_rel` is what artefacts, verdict tables
+    # and fixtures record: the path relative to the repository root, or just
+    # the file name for a config outside the repository. Until 6 Dec 2026 the
+    # absolute path was recorded, and a committed test fixture carried the
+    # maintainer's home directory into a public repository.
+    cfg["_source_rel"] = startswith(ap, REPO_ROOT) ? relpath(ap, REPO_ROOT) : basename(ap)
     if haskey(cfg, "extends")
         parent = abspath(joinpath(dirname(ap), cfg["extends"]))
         base = resolve(parent; seen = [seen; ap])
@@ -43,6 +51,7 @@ function resolve(path::AbstractString; seen = String[])
         src = cfg["_source"]
         cfg = mergecfg(base, cfg)
         cfg["_source"] = src          # the leaf file, not the base
+        cfg["_source_rel"] = startswith(src, REPO_ROOT) ? relpath(src, REPO_ROOT) : basename(src)
         cfg["_base"] = parent
     end
     cfg

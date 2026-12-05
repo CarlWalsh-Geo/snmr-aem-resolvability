@@ -9,9 +9,10 @@
 # truth, not the release one. 3P and 3S pair with the column still in use.
 using JLD2, Printf
 
-const P    = "/home/symo/Documents/GA/AEM_SMR_Resolvability_Quickrun/outputs"
-const HYP  = "/home/symo/Documents/GA/AEM_SMR_Resolvability_Quickrun/synthetics/outputs/HYP_SYNTH"
 const HERE = normpath(@__DIR__); const ROOT = normpath(joinpath(HERE,".."))
+# relative to the repository, not to a home directory (absolute until 6 Dec 2026)
+const P    = joinpath(ROOT, "outputs")
+const HYP  = joinpath(ROOT, "synthetics", "outputs", "HYP_SYNTH")
 mkpath(joinpath(HERE,"results"))
 filesha(p) = bytes2hex(reinterpret(UInt8, [hash(read(p))]))
 

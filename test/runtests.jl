@@ -163,6 +163,10 @@ end
             # julia processes; both exit during argument handling, so it
             # needs no ensembles and no truth.
             ("report config guard", "test_report_config.jl",  String[]),
+            # Added 6 Dec 2026 after seven tracked files were found carrying the
+            # maintainer's home path, one of them a binary fixture. git grep, so
+            # fixtures are checked too. Needs no artefacts.
+            ("no local paths",    "test_no_local_paths.jl",   String[]),
             # Added 1 Dec 2026. Pure function, real fixtures from the gate of
             # record and from re-pricing its two one-rung nodes; no artefacts.
             ("gate node states",  "test_gate_states.jl",     String[]))
