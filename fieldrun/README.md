@@ -5,7 +5,7 @@ a list of real sites. Two AEM systems are supported: SkyTEM (the Upper Darling
 Floodplain example) and the NRG XCite, a single-moment central-loop system.
 `example/` holds a two-site extract from Geoscience Australia's Upper Darling
 Floodplain surveys so the workflow can be run and checked end to end. See
-`example/PROVENANCE.md`, which also states the release position on that data.
+`field_archive/udf_example/PROVENANCE.md` (outside the repository), which also states the release position on that data.
 
 ## Layout
 
