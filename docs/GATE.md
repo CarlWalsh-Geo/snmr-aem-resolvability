@@ -223,6 +223,23 @@ day's warm starts. Even a SETTLED misfit at a fixed conductance moves with the
 start: 6.1299 S settled at chi2 38.88 on one probe and 41.92 on two others --
 three chi2 units, on a rule whose margin is 3.84.
 
+**On 3P the same conductance settled at chi2 12,391 three times and then at
+32.** The 3P production run's upper-edge bisection (5 Dec 2026, 16-node grid,
+`:uniform`) probed C = 0.3447 S on its 2nd, 5th and 8th probes and each time
+the solver *settled* -- converged, by its own test -- at chi2 = 12,390.85, 270
+times the threshold; on the 11th probe, from a different warm start, the same
+conductance settled at chi2 = 32.23 and was admissible. "Settled" is a local
+minimum, and here the local minimum was a different universe from the global
+one. A single settled chi2 is not evidence of rejection; only a settled chi2
+that is also the lowest reached from several starts is.
+
+**A finite edge outside the model bounds is a reporting defect.** 3P's lower
+edge came back `search [bracket lost, extended]` at sigma_eff 0.00079 S/m —
+below `sigma_bounds[1]` = 0.001. EdgeFinder's outward extension stepped past the
+bound, and the floor-edge rule (above) catches only a NaN edge, not a finite one
+beyond the bounds. The edge is the floor and should be clamped to it and
+labelled `limit`.
+
 **And on a coarse grid the search edge can land below the truth.** The 4P
 bare-machine smoke (5 Dec 2026, 4 nodes, not quotable) chose the window
 4.25–22.25 m — the aquifer, almost exactly — where the truth's conductance is
@@ -484,6 +501,7 @@ truth's own 0.25 m grid, checked by two independent routes in `make_report.jl`.
 | Stage 4, `:cond` | 10 / 100 / 1000 | 0.03008 – 8.820 S | 2.467 dex | yes |
 | Stage 4, `:cond`, fixed ladder | 0.01 / 0.1 | 0.02957 – 8.063 S | 2.436 dex | **NO** |
 | Stage 4, `:uniform`, single pass, 16 nodes | 0.01 / 0.1 | 0.016 – 6.174 S | 2.586 dex | **NO** — upper edge `search` |
+| **3P**, `:uniform`, single pass, 16 nodes (5–6 Dec) | 0.01 / 0.1 | 0.0127 – 0.3845 S | 1.481 dex | **NO** — both edges `search`; truth 0.1946 S inside |
 
 The first two differ by **0.031 dex under a 10,000x change in damping**, which
 is the useful robustness statement: the band is set by the data, not by the
