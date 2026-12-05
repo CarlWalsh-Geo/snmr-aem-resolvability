@@ -3,13 +3,14 @@
 The committed workflow starts at `fieldrun/common/aem_lib.jl` `load_gates`,
 which reads a per-gate CSV. Until now the step that *produces* that CSV lived
 outside the repository, on one machine, so nothing downstream was reproducible
-from the repository alone. These four files are that step.
+from the repository alone. These files are that step.
 
 ## The chain
 
 | | |
 |---|---|
-| `aseg_gdf.py` | ASEG-GDF2 `.dfn`/`.dat` reader. The `.dfn` is the authority on field order, width and null value; nothing guesses from whitespace. Self-contained, no I/O paths. |
+| `aseg_gdf.py` | **The** ASEG-GDF2 `.dfn`/`.dat` reader — the only one in the repository since 6 Dec 2026, when the converter's private copy was merged into it. The `.dfn` is the authority on field order, width and null value; nothing guesses from whitespace. Both GA record-type conventions, array fields, per-field NULLs, unkeyed descriptions, asterisk overflows, comment records, and the record-width assertion. Self-contained, numpy only; `--selftest` runs 24 checks on built-in fixtures. |
+| `aseg_to_geoparquet.py` | the whole delivery to one GeoParquet with a WKB point column, streaming; CRS from the file's `EPSGCODE` or refused; missing values as Arrow nulls. Needs `pyarrow`; `--schema` and `--selftest` do not need a delivery. Was `util/aseg_to_geoparquet.py` until 6 Dec 2026. |
 | `udf_nav.py` | streams the `.dat` once and writes a small navigation parquet (position per fiducial, plus `rec`). The delivery is 4.58 GB / 1.76 M records; this avoids materialising it. |
 | `export_udf_soundings.py` | the batch export: sites with SNMR and within 200 m of a fiducial, seek-read by record number. |
 | `export_ud42.py` | the single-site export for SMR_UD42, which the batch cannot select. See below. |

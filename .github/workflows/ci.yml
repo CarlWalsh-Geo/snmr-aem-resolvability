@@ -182,13 +182,15 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Pure Python and portable, but it is the only non-Julia tool shipped, so
-      # it gets checked on both platforms. 18 assertions against a built-in
-      # fixture; no delivery files needed.
-      - name: ASEG-GDF converter self-test
+      # Pure Python and portable, but the only non-Julia tools shipped, so they
+      # get checked on both platforms. The reader's 24 checks run on numpy alone
+      # (both record-type conventions, arrays, NULLs, asterisks, a comment
+      # record); the converter's 13 need pyarrow. No delivery files needed.
+      - name: ASEG-GDF reader and converter self-tests
         run: |
           python -m pip install --quiet --disable-pip-version-check pyarrow numpy
-          python util/aseg_to_geoparquet.py --selftest
+          python utils/field_prep/aseg_gdf.py --selftest
+          python utils/field_prep/aseg_to_geoparquet.py --selftest
 
   slow-numerics:
     # WHAT CI COULD NOT CHECK UNTIL 2 DEC 2026. The suite reported 192 of 192

@@ -201,9 +201,9 @@ block is one pass over a very large file (tens of minutes); a pre-cut line
 subset takes seconds.
 
 **Python tools** (not part of the batch; need `pyarrow`). `aseg_to_geoparquet.py`
-is at the repository's `util/`, `assemble_example.py` at `fieldrun/tools/`; the
-ASEG-GDF2 reader the exporters use is a second one, `utils/field_prep/aseg_gdf.py`,
-and the two have not been consolidated:
+lives with the other field-prep scripts in `utils/field_prep/` and reads through
+the one ASEG-GDF2 reader there, `aseg_gdf.py`; `assemble_example.py` is at
+`fieldrun/tools/`:
 
 - `aseg_to_geoparquet.py` converts an ASEG-GDF2 delivery (`.dfn` + fixed-width
   `.dat`) to GeoParquet, streaming. `--schema` prints the parsed layout;
