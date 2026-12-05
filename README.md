@@ -284,22 +284,23 @@ from the driver, and `run_site.jl` prints the command instead of starting a job
 that will outlive your terminal.
 
 **Stage 4 is not an MCMC, and `--nsamples` does nothing to it.** Its cost is an
-Occam solve per conductance node, plus a λ² sweep at each node and a bisection
-for the band edges. Measured, on one machine:
+Occam solve per conductance node, a λ² sweep at each node, and a bisection for
+each band edge. The grid is a single pass, bound to bound. Measured:
 
-| `[gate]` grid | outcome |
-|---|---|
-| 16 coarse + 15 fine (production) | still in the pass-1 solve at 28 minutes |
-| 4 coarse + 3 fine | reached the final edge bisection at 28 minutes |
+| `[gate] n_nodes` | run | wall time |
+|---|---|---|
+| 16 (production) | 2P, 4 Dec 2026, parts in parallel via `run_gate_sp.sh` | ~9 h |
+| 16 (production) | 3P, 5–6 Dec 2026, serial inside `run_site.jl` | 19 h of a 22 h 41 m clone-to-page run |
+| 4 (smoke) | 4P, 5 Dec 2026, bare container | 12 h, almost all of it the edges |
 
-So cutting the grid helps but **does not give Stage 4 a minutes-long mode** —
-the cost is per node, not in the node count. There is no fast path here; budget
-an hour or more, and reduce the grid only to shorten it:
+So cutting the grid **does not give Stage 4 a minutes-long mode**: the edge
+bisection costs the same however many nodes there are, and near an edge every
+probe is a capped solve the finder cannot converge on (`docs/GATE.md`, "the
+solver's caps"). Reduce the grid only to shorten the sweeps:
 
 ```toml
 [gate]
-n_nodes_coarse = 4      # production: 16
-n_nodes_fine   = 3      # production: 15
+n_nodes = 4             # production: 16; configs/smoke_2P.toml already says 4
 ```
 
 Stages 0 and 3 take seconds to minutes, and Stages 5 and 6 are quick once Stage

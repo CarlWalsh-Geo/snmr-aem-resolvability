@@ -1,6 +1,12 @@
 # Integrating the synthetic and field code paths
 
-Written 30 Nov 2026. A plan, not a change: nothing here has been done.
+Written 30 Nov 2026. Stages 1 and 2 of the order of work were done on 1 Dec
+2026 (and half of stage 2 withdrawn, see below); stages 3–6 had not been
+started as of 6 Dec 2026. The line counts and file names below are as measured
+on 30 Nov; since then the synthetic gate has moved to `stages/stage4_gate_v2.jl`
+with `gate_check/edgefinder.jl` (single pass, `:uniform`, 4 Dec 2026), so the
+"gate / profile" row's synthetic side now reads those two files rather than
+`uniform_gate.jl` + `uniform_bisect.jl`, which remain as the pre-workflow tools.
 
 ## The problem, measured
 

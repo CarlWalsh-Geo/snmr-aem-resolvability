@@ -5,29 +5,54 @@ and a `.json` beside it, and `.gitignore` excludes both: a page committed to the
 tree would be a build product whose own inputs are not in the tree, which is the
 worst of the two options. Keep the generator, rebuild the page.
 
-## What it needs
+## The workflow's route: `--stage4`
+
+Since 4 Dec 2026 the `report` stage of `run_stages.sh` builds the page from the
+Stage 4 artefact, and that is the command to copy:
+
+```sh
+julia --project=. tools/make_report.jl \
+  --col 2P --name "<label>" --stage4 outputs/synth_2P/stage4_synth_2P.jld2 \
+  --aemdraws data/aem_draws_2P.jld2 --snmr data/cond_<C>_<tier>2PT.jld2 \
+  --truth data/truth_murray2P.jld2 --config configs/synth_2P.toml \
+  --smrdata data/smr_data_murray2PT.jld2 --force --out figures/report_2P.html
+```
+
+With `--stage4` the window comes from the artefact (a `--top`/`--base` beside it
+is flagged as an override), the gate models and the smoothest-that-fits toggle
+come from the artefact's λ² ladder, and the misfit panel draws the rung curves,
+settled and capped nodes, the edge probes (read from an `edge_probes*.txt`
+sidecar beside the artefact, when the gate wrote one) and the band edges. The
+verification state is one line in the provenance text; there is no banner.
+
+## What it needs on the older `gate_check` route
 
 The inputs live under `data/`, `outputs/` or `gate_check/results/`, all
 ignored, so they are produced by running the workflow — they are not in a
 clone.
 
-**Every default in this table is a 3P value.** None of them follows from
-`--col`. A column other than 3P has to name all of them, which is what
-`tools/make_paper_pages.sh` is for.
+**Which defaults follow `--col`, and which do not.** The truth, the config, the
+SNMR data, the output name and the smoothest and sensitivity stores are derived
+from `--col`. The AEM ensembles, the SNMR run, the `gate_check` gate and the
+window are 3P literals. Since 1 Dec 2026 the script **refuses** a `--col` other
+than 3P while any input is still at its default, naming every flag left behind;
+`tools/make_paper_pages.sh` holds the per-column flags for the four paper
+columns.
 
-| flag | default (3P) | produced by |
+| flag | default | produced by |
 |---|---|---|
-| `--aem` | `data/aem3P_b1e1,...e2,...e3,...e4` | the AEM trans-D ensembles |
-| `--snmr` | `../synthetics/outputs/HYP_SYNTH/cond_C2_typical3PT.jld2` | the SNMR trans-D run |
-| `--truth` | `data/truth_murray3P.jld2` | Stage 0 |
-| `--config` | `configs/synth_3P.toml` | in the tree |
-| `--gate` | `gate_check/results/profile_3P_sed.jld2,gate_check/results/edges_3P_sed2.jld2` | `gate_check/uniform_gate.jl` then `uniform_edges.jl` |
+| `--aem` | `data/aem3P_b1e1,...e2,...e3,...e4` (3P literal) | the AEM trans-D ensembles |
+| `--snmr` | `../synthetics/outputs/HYP_SYNTH/cond_C2_typical3PT.jld2` (3P literal) | the SNMR trans-D run |
+| `--truth` | `data/truth_murray<col>.jld2` | Stage 0 |
+| `--config` | `configs/synth_<col>.toml` | in the tree |
+| `--gate` | `gate_check/results/profile_3P_sed.jld2,gate_check/results/edges_3P_sed2.jld2` (3P literal) | `gate_check/uniform_gate.jl` then `uniform_edges.jl` |
 | `--gatedir` | — | a uniform-window gate run folder; supersedes `--gate` |
-| `--smooth` | `gate_check/results/smooth_3P_sed.jld2` | `gate_check/smoothest.jl` |
-| `--sens` | `gate_check/results/sensdepth_3P.jld2` | the sensitivity DOI |
-| `--smrdata` | `data/smr_data_murray3PT.jld2` | Stage 0; **without the matching one the page's SNMR data-fit panel is nearly empty**, which is how three of the four committed pages came to have no fit block while 3P had one |
-| `--top`, `--base` | `7.5`, `23.5` | the window; the v2 columns are 17.5–33.5 |
-| `--out` | `figures/report_3P.html` | this script |
+| `--stage4` | — | the workflow's Stage 4 artefact; supersedes both |
+| `--smooth` | `gate_check/results/smooth_<col>_sed.jld2` | `gate_check/smoothest.jl`; unused with `--stage4` |
+| `--sens` | `gate_check/results/sensdepth_<col>.jld2` | the sensitivity DOI |
+| `--smrdata` | `data/smr_data_murray<col>T.jld2` | Stage 0; **without the matching one the page's SNMR data-fit panel is nearly empty**, which is how three of the four committed pages came to have no fit block while 3P had one |
+| `--top`, `--base` | `7.5`, `23.5` (3P literal); from the artefact with `--stage4` | the window; the v2 columns are 17.5–33.5 |
+| `--out` | `figures/report_<col>.html` | this script |
 
 ## The four paper columns
 
@@ -36,22 +61,19 @@ clone.
 ./tools/make_paper_pages.sh 2Sv2     # one
 ```
 
-**Do not drive `make_report.jl` from `--col` alone.** `--col` selects the
-shards inside the gate folder and nothing else — the script says so in its own
-comment, "Only `--gatedir` uses it" — while TEN other things default to 3P:
-
-`--aem`, `--snmr`, `--truth`, `--config`, `--gate`, `--sens`, `--smooth`,
-`--smrdata`, `--top`, `--base`.
-
-So `--col 2Sv2 --name "Test two, brackish"` and nothing else builds a page from
-the 3P ensembles, the 3P truth, the 3P petrophysics config and the 3P window
-7.5–23.5 m, puts "Test two, brackish" at the top of it, and **exits 0**. This
-file used to carry exactly that command for all four columns, with a line
-claiming the defaults "follow from" `--col`. They do not. Four pages were
-rebuilt that way on 1 Dec 2026 and the substitution was caught only by
-comparing the emitted `.json` against the committed pages — every one of them
-reported `aem3P_m4c1e1-4`, `synth_3P.toml` and `win [7.5, 23.5]` regardless of
-the column asked for.
+**Why the script refuses a bare `--col`.** Until 1 Dec 2026 `--col` selected
+the shards inside the gate folder and nothing else, while ten other inputs
+defaulted to 3P. So `--col 2Sv2 --name "Test two, brackish"` and nothing else
+built a page from the 3P ensembles, the 3P truth, the 3P petrophysics config
+and the 3P window 7.5–23.5 m, put "Test two, brackish" at the top of it, and
+**exited 0**. This file carried exactly that command for all four columns, with
+a line claiming the defaults "follow from" `--col`. Four pages were rebuilt that
+way on 1 Dec 2026 and the substitution was caught only by comparing the emitted
+`.json` against the committed pages — every one reported `aem3P_m4c1e1-4`,
+`synth_3P.toml` and `win [7.5, 23.5]` regardless of the column asked for. The
+script now derives what it can from `--col` and errors on the rest; it also
+refuses a `--name` whose test number contradicts the tag's family
+(`docs/columns.md`).
 
 `tools/make_paper_pages.sh` holds the per-column flags instead, recovered from
 the committed pages' own `.json` (`aem_dirs`, `snmr_run`, `gate`, `pet`,

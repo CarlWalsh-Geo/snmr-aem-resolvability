@@ -200,7 +200,10 @@ manifest, one CSV per site, and `sites.csv` (the SMR ↔ AEM pairing). A whole
 block is one pass over a very large file (tens of minutes); a pre-cut line
 subset takes seconds.
 
-**Python tools** (`tools/`, not part of the batch; need `pyarrow`):
+**Python tools** (not part of the batch; need `pyarrow`). `aseg_to_geoparquet.py`
+is at the repository's `util/`, `assemble_example.py` at `fieldrun/tools/`; the
+ASEG-GDF2 reader the exporters use is a second one, `utils/field_prep/aseg_gdf.py`,
+and the two have not been consolidated:
 
 - `aseg_to_geoparquet.py` converts an ASEG-GDF2 delivery (`.dfn` + fixed-width
   `.dat`) to GeoParquet, streaming. `--schema` prints the parsed layout;
