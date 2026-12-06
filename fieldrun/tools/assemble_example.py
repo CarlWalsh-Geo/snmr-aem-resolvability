@@ -19,9 +19,18 @@ import numpy as np, pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.normpath(os.path.join(HERE, "..", "example"))
-UDF = "/home/symo/Documents/GA/AEM_SMR_Resolvability_Quickrun/udf_realdata"
-SNMR_ARCHIVE = "/home/symo/Documents/GA/data/SNMR_dat/Field_Inversions"
-AEM_SYSTEM = "/home/symo/Documents/GA/data/AEM/UDF_AEM/01_EM/UDF_AEM_Data"
+# The three source roots are the author's private archives and are NOT in this
+# repository. They were hard-coded as absolute paths into a home directory until
+# 6 Dec 2026; they now come from the environment, and the script stops with a
+# message naming the missing one rather than guessing.
+def _root(var: str, what: str) -> str:
+    v = os.environ.get(var, "")
+    if not v:
+        sys.exit(f"set {var} to the folder holding {what}; it is not in this repository")
+    return v
+UDF = _root("UDF_ROOT", "the udf_realdata control files")
+SNMR_ARCHIVE = _root("SNMR_ARCHIVE", "the Vista Clara .mat field inversions")
+AEM_SYSTEM = _root("AEM_SYSTEM", "the UDF AEM delivery (01_EM/UDF_AEM_Data)")
 
 # Vista Clara writes several products per site; the operator's preferred one is
 # the most processed. Same order as udf_realdata/udf_smr.jl udf_matfile().

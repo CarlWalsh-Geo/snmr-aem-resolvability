@@ -188,7 +188,24 @@ end
             # The agreement test at fixed lambda^2: what justifies keeping two
             # solvers. Needs a Stage 0 artefact, which truthpath.jl resolves;
             # the test skips loudly and names where it looked.
-            ("two solvers",       "test_two_solvers.jl",      String[]))
+            ("two solvers",       "test_two_solvers.jl",      String[]),
+            # Arrived with gate_check 1 Dec 2026.
+            # edge finder is NOT here: it has no @test macros at all -- it
+            # prints its own ok/FAIL and exit(1)s on failure -- so included it
+            # contributes ZERO assertions on a pass and kills this process on a
+            # fail. Run as a subprocess below, like the other exit() scripts.
+            ("gate acceptance",   "test_gate_acceptance.jl",  String[]),
+            # Added 1 Dec 2026 with the --config guard. Spawns two short
+            # julia processes; both exit during argument handling, so it
+            # needs no ensembles and no truth.
+            ("report config guard", "test_report_config.jl",  String[]),
+            # Added 6 Dec 2026 after seven tracked files were found carrying the
+            # maintainer's home path, one of them a binary fixture. git grep, so
+            # fixtures are checked too. Needs no artefacts.
+            ("no local paths",    "test_no_local_paths.jl",   String[]),
+            # Added 1 Dec 2026. Pure function, real fixtures from the gate of
+            # record and from re-pricing its two one-rung nodes; no artefacts.
+            ("gate node states",  "test_gate_states.jl",     String[]))
         f = joinpath(@__DIR__, script)
         # A bare *.jld2 name goes through the resolver; anything with a
         # separator is a literal path relative to the repository root.
@@ -227,17 +244,22 @@ end
     # RUN_SLOW_TESTS=1 turns them on.
     @testset "standalone solver scripts" begin
         slow = get(ENV, "RUN_SLOW_TESTS", "") in ("1", "true", "yes")
-        for (name, script, need) in
-                (("gate solver",            "test_gate_solver.jl",    "truth_murray3.jld2"),
-                 ("conductance constraint", "test_cond_constraint.jl", "truth_murray3.jld2"))
+        # (name, script, needed truth or "", is_slow). The flag is PER ENTRY:
+        # the gate solver takes 38 minutes against real data, but the edge
+        # finder drives a MOCK solver and finishes in seconds, so gating it
+        # behind RUN_SLOW_TESTS would hide a fast check for no reason.
+        for (name, script, need, isslow) in
+                (("gate solver",            "test_gate_solver.jl",    "truth_murray3.jld2", true),
+                 ("conductance constraint", "test_cond_constraint.jl", "truth_murray3.jld2", true),
+                 ("edge finder",            "test_edgefinder.jl",      "",                   false))
             f = joinpath(@__DIR__, script)
             if !isfile(f)
                 @printf("  SKIPPED %-26s script not present\n", name)
-            elseif isempty(truth_path(need))
+            elseif !isempty(need) && isempty(truth_path(need))
                 @printf("  SKIPPED %-26s needs %s; looked in:\n", name, need)
                 for c in truth_searched(need); @printf("      %s\n", c); end
-            elseif !slow
-                @printf("  SKIPPED %-26s slow (gate solver: 38 min measured); RUN_SLOW_TESTS=1 to run\n", name)
+            elseif isslow && !slow
+                @printf("  SKIPPED %-26s slow (38 min measured); RUN_SLOW_TESTS=1 to run\n", name)
             else
                 @printf("  running %-26s as a subprocess (it calls exit())\n", name); flush(stdout)
                 t0 = time()

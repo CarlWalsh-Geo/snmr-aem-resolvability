@@ -42,6 +42,43 @@ function parseargs(args)
     cfgpath, opt
 end
 
+"""
+The floor under stated ceilings is a cross-column comparison from the paper
+(fig07), bolted on here. stage4_floor.jl takes a COLUMN TAG, not --config, and
+derives everything from it: configs/synth_<tag>.toml, outputs/synth_<tag>/,
+and a hard-coded tag -> ensemble table. So it can only run for a config whose
+name is synth_<column> and whose output dir is outputs/synth_<column>. On the
+bare-machine test of 5 Dec 2026 a smoke config (smoke_4P, outputs/smoke_4P)
+reached it after stages 0-6 had all succeeded, it errored naming a path that
+was never going to exist, and the whole site stage exited non-zero -- so the
+report stage never ran and twelve hours of gate produced no page.
+
+The floor is a comparison, not a verdict input: Stage 6 reads its record if
+present and says "no record" if not. So: run it only where its convention
+holds, say why when it is skipped, and never let its failure stop the verdict.
+"""
+function floorstep(cfg, cfgpath, opt)
+    opt["dry"] && return
+    col = cfg["data"]["column"]
+    conv = cfg["name"] == "synth_$col" &&
+           normpath(joinpath(HERE, cfg["output"]["dir"])) == normpath(joinpath(HERE, "outputs", "synth_$col"))
+    if !conv
+        @printf("-- stage 4  floor under stated ceilings: SKIPPED\n")
+        @printf("     stage4_floor.jl derives its paths from the column tag and needs\n")
+        @printf("     name = synth_%s and output dir outputs/synth_%s; this config is\n", col, col)
+        @printf("     %s -> %s. The verdict's floor row will say \"no record\".\n",
+                cfg["name"], cfg["output"]["dir"])
+        return
+    end
+    @printf("-- stage 4  floor under stated ceilings\n")
+    try
+        run(`$(Base.julia_cmd()) --project=$HERE $(joinpath(HERE,"stages","stage4_floor.jl")) $col`)
+    catch e
+        @printf("     WARNING: the floor step failed (%s). The verdict's floor row will\n", sprint(showerror, e)[1:min(end,80)])
+        @printf("     say \"no record\"; stages 6 and report continue. See the lines above.\n")
+    end
+end
+
 function main()
     cfgpath, opt = parseargs(ARGS)
     cfg = SiteConfig.resolve(cfgpath)
@@ -120,13 +157,16 @@ function main()
              (6, "stages/stage6_verdict.jl")]
     for (st, script) in steps
         (st < opt["from"] || st > opt["to"]) && continue
+        # THE FLOOR RUNS BEFORE STAGE 6, NOT AFTER IT. It used to be the last
+        # thing this script did, so Stage 6 had already written the verdict
+        # table by the time the floor record existed, and the table's "Stage 4
+        # floor under stated ceilings" row read "no stage4_floor record for this
+        # column" on every run -- including 2P's production verdict of 4 Dec
+        # 2026. It needs Stage 5's output, so it goes between 5 and 6.
+        st == 6 && floorstep(cfg, cfgpath, opt)
         @printf("-- stage %d  %s\n", st, basename(script))
         if opt["dry"]; println("     (dry run)"); continue; end
         run(`$(Base.julia_cmd()) --project=$HERE $(joinpath(HERE, script)) --config $cfgpath`)
-    end
-    if opt["to"] >= 4 && !opt["dry"]
-        @printf("-- stage 4  floor under stated ceilings\n")
-        run(`$(Base.julia_cmd()) --project=$HERE $(joinpath(HERE,"stages","stage4_floor.jl")) $(cfg["data"]["column"])`)
     end
     vt = joinpath(cfg["output"]["dir"], "verdict_$name.md")
     if opt["dry"]

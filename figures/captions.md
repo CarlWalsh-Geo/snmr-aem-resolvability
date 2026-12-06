@@ -1,5 +1,16 @@
 # Figure captions — tier-P paper set
 
+> **Status, 6 Dec 2026.** These captions describe the figure set tagged
+> `paper-snapshot-20261124`. The PNGs and every `numbers*.csv` they cite are
+> git-ignored build products, not in a clone. The gate values quoted below —
+> Figure 7's closed upper end at 7.08 S, Figure S8's curves at λ̂, and the
+> `numbers_chi2.csv` per-node χ² — come from the two-pass `:cond` gate, whose
+> nodes were later found priced on one λ² rung of four (2 Dec 2026) and which
+> was replaced by the single-pass `:uniform` gate on 4 Dec 2026. The current
+> bands are in `docs/GATE.md`, "measured bands". No figure has been redrawn;
+> `tools/README_report.md` describes the route that now produces figures from
+> the report page itself, with provenance attached.
+
 One line per panel, for writing final captions from. All figures are from the
 tier-P runs on the **P lineage** (3P, 2P, 3S, 2S) unless stated.
 

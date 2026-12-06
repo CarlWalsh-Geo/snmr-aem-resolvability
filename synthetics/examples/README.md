@@ -3,10 +3,13 @@
 Three short scripts, in order. None needs an inversion and each runs in a few
 seconds, so they are safe to work through before committing to anything long.
 
+Run them from the repository root — there is one environment, at the root, and
+no separate one here:
+
 ```bash
-julia --project=. examples/01_hello_column.jl
-julia --project=. examples/02_build_in_code.jl
-julia --project=. examples/03_why_clay_matters.jl
+julia --project=. synthetics/examples/01_hello_column.jl
+julia --project=. synthetics/examples/02_build_in_code.jl
+julia --project=. synthetics/examples/03_why_clay_matters.jl
 ```
 
 **`01_hello_column.jl` — the smallest thing that does something.** Builds a
@@ -30,8 +33,9 @@ measurement alone does not give you water quality.
 ## Then what
 
 ```bash
-julia --project=. scripts/plot_truth.jl output/minimal_truth.png
-julia --project=. scripts/forward.jl    output/minimal_truth.jld2
+julia --project=. synthetics/scripts/build_truth.jl synthetics/config/minimal.toml
+julia --project=. synthetics/scripts/plot_truth.jl  synthetics/output/minimal_truth.jld2
+julia --project=. synthetics/scripts/forward.jl     synthetics/output/minimal_truth.jld2
 ```
 
 `config/confined_aquifer.toml` and `config/unconfined_aquifer.toml` are the two

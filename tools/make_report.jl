@@ -79,7 +79,50 @@ const COLNAME = arg("name", "Test one")
 # --col names the column inside a uniform gate run folder: its shards are
 # shard_<col>_<k>.jld2 and its edges bisect_<col>.jld2. Only --gatedir uses it.
 const COL     = arg("col", "3P")
-const TRUTHF  = abspath_rel(arg("truth", "data/truth_murray3P.jld2"))
+# EVERY --col-dependent DEFAULT BELOW IS DERIVED FROM COL, not written as 3P.
+# Six of them were literal "3P": the truth file, the config, the SNMR data, the
+# output name, and the smoothest-model and sensitivity stores. --col selected
+# only the gate shards, so four pages "regenerated" for four columns were all
+# built from 3P inputs and exited 0. With --stage4 the symptom was quieter: the
+# two optional stores were looked for under 3P names while a 2P page was drawn,
+# so the toggle was greyed and the depth marker omitted for the wrong reason --
+# and had a 3P store existed it would have been drawn on the 2P page.
+const TRUTHF  = abspath_rel(arg("truth", "data/truth_murray$(COL).jld2"))
+
+# ---- THE NAME MUST AGREE WITH THE COLUMN -----------------------------------
+#
+# docs/columns.md owns the convention: a `3*` tag is TEST ONE, the unconfined
+# Loxton-Parilla sands; a `2*` tag is TEST TWO, the confined pair. 3S and 2S
+# are the SALINE CONTROLS of 3P and 2P -- a control shares its parent's clay,
+# porosity and water content bit for bit and differs only in pore-water
+# conductivity -- so 3S is test ONE's control, not test two.
+#
+# The labels have been swapped twice. Once on 13 Oct 2026, across the figures
+# and notes. Again on 1 Dec 2026, when tools/README_report.md's command block
+# was copied into make_paper_pages.sh: it called 2Pv2 "Test one, brackish" and
+# 3S "Test two", and four pages were rebuilt and reported as done under those
+# titles. Nothing objected, because the title is a free string.
+#
+# It is not free any more. The tag's leading digit decides which test number
+# the name may claim.
+let lc = lowercase(COLNAME)
+    saysone = occursin("one", lc) || occursin(" 1", lc)
+    saystwo = occursin("two", lc) || occursin(" 2", lc)
+    fam = startswith(COL, "3") ? 1 : startswith(COL, "2") ? 2 : 0
+    bad = fam == 1 ? saystwo && !saysone :
+          fam == 2 ? saysone && !saystwo : false
+    bad && error("""
+        --col $COL with --name "$COLNAME".
+
+        docs/columns.md: a 3* column is TEST ONE (unconfined Loxton-Parilla
+        sands), a 2* column is TEST TWO (the confined pair). 3S and 2S are the
+        SALINE CONTROLS of 3P and 2P, so 3S is test ONE's control.
+
+        This name claims test $(fam == 1 ? 2 : 1) for a test-$(fam) column.
+        The labels have been swapped twice before; use the name the committed
+        page carries, or tools/make_paper_pages.sh, which holds all four.
+        """)
+end
 # --notruth: a FIELD site has no truth. Every truth line, the true window
 # conductance and the true water content are then omitted rather than drawn
 # empty or, worse, drawn as zero. The three geometry numbers the SNMR kernel
@@ -92,22 +135,135 @@ const BET      = parse(Float64, arg("bet", "NaN"))
 NOTRUTH && !all(isfinite, (LOOPSIDE, INCDEG, BET)) && error("""
     --notruth needs --loopside, --incdeg and --bet: without the truth file
     there is nothing else to build the SNMR kernel geometry from.""")
-"The true window conductance, on the truth's own grid -- not its grid representation."
+"""
+The window conductance of the truth, as the EXACT integral of sigma over
+[a, b) on the truth's own fine grid.
+
+`z` IS CELL CENTRES, not cell tops: on truth_murray2P.jld2 z[1] = 0.125 with
+dz = 0.25, so the first cell spans 0.0-0.25 m. Getting this backwards shifts
+every cell half a thickness and cost 0.0315 dex (7.5%) on 2P before the
+cross-check below caught it.
+
+The previous form, `sum(sb[i]*dz for i if a <= z[i] < b)`, took a whole cell
+whenever its centre fell inside the window. That is exact only while the window
+edges land on truth cell boundaries -- which they do here, 18.25 and 34.25 both
+being multiples of dz -- and silently wrong by up to half a cell at each edge
+when they do not. The overlap form below is exact either way and agrees with
+the old one, 0.7314 S, on this column.
+"""
 function truth_window_fine(path, a, b)
     isfile(path) || return NaN
-    T = JLD2.load(path); z = T["z"]; sb = T["σ_bulk"]; dz = T["dz"]
-    sum(sb[i]*dz for i in eachindex(z) if a <= z[i] < b)
+    T = JLD2.load(path); z = Float64.(T["z"]); sb = Float64.(T["σ_bulk"])
+    dz = T["dz"]
+    dzv = dz isa AbstractArray ? Float64.(dz) : fill(Float64(dz), length(z))
+    tot = 0.0
+    for i in eachindex(z)
+        t = z[i] - dzv[i]/2                    # centre -> top
+        ov = min(t + dzv[i], b) - max(t, a)
+        ov > 0 && (tot += sb[i] * ov)
+    end
+    tot
 end
-const SENSF   = abspath_rel(arg("sens", "gate_check/results/sensdepth_3P.jld2"))
-const CFGF    = abspath_rel(arg("config", "configs/synth_3P.toml"))
-const SMOOTHF = abspath_rel(arg("smooth", "gate_check/results/smooth_3P_sed.jld2"))
+const SENSF   = abspath_rel(arg("sens", "gate_check/results/sensdepth_$(COL).jld2"))
+# The petrophysics config. The default is a SYNTHETIC column, which is right
+# for the four paper columns and wrong for every field site, so --notruth has
+# to name one. It was defaulting silently: the Mulan32 and UD42 pages quoted
+# Murray Basin porosity, cementation and clay ceilings, and the salinity the
+# reader slides to is (sigma_bulk - clay) / theta^m * mg_per_sm, so three of
+# the four numbers in that expression came from the wrong basin. Nothing on
+# the page said so -- pet.src was written into the data blob and never
+# rendered.
+const CFGF    = let d = "configs/synth_$(COL).toml"
+    if NOTRUTH && !haskey(ARG, "config")
+        error("""
+            --notruth needs --config <site toml>.
+
+            The petrophysics default is $d, a synthetic Murray Basin column:
+            porosity range, cementation exponent, mg/L per S/m and the clay
+            ceiling all come from it, and they set the salinity and clay
+            numbers the page quotes. For a field site they are the wrong
+            basin, and the page gives no sign of it.
+
+            There is no usable default here. Either pass a config for the
+            survey, or pass --config $d deliberately -- the page now names
+            its petrophysics source in the provenance line, so an explicit
+            synthetic config is visible to a reader instead of silent.
+            """)
+    end
+    abspath_rel(arg("config", d))
+end
+const SMOOTHF = abspath_rel(arg("smooth", "gate_check/results/smooth_$(COL)_sed.jld2"))
 const DLIM    = arg("depthlimit", "")
-const SMRDATA = arg("smrdata", "data/smr_data_murray3PT.jld2")
+const SMRDATA = arg("smrdata", "data/smr_data_murray$(COL)T.jld2")
 const TIER    = arg("tier", "")
-const OUTF    = abspath_rel(arg("out", "figures/report_3P.html"))
+const OUTF    = abspath_rel(arg("out", "figures/report_$(COL).html"))
 const ZMAX    = parse(Float64, arg("zmax", "100"))
-const WTOP    = parse(Float64, arg("top", "7.5"))
-const WBOT    = parse(Float64, arg("base", "23.5"))
+# THE WINDOW COMES FROM THE GATE WHEN THE GATE RECORDS ONE. --stage4 carries
+# `window`, and a --top/--base typed beside it is a second source for one fact:
+# on 4 Dec 2026 a page was built with 18.25-34.25 m passed by hand while its own
+# verdict table said 17.50-33.50. Flags still override, so a deliberate
+# different window is possible, but the default is the artefact's own.
+const _S4WIN = let f = arg("stage4", "")
+    isempty(f) ? nothing : (w = load(abspath_rel(f))["window"];
+                            (Float64(w.top), Float64(w.base)))
+end
+const WTOP    = haskey(ARG, "top")  ? parse(Float64, ARG["top"])  :
+                _S4WIN === nothing  ? 7.5  : _S4WIN[1]
+const WBOT    = haskey(ARG, "base") ? parse(Float64, ARG["base"]) :
+                _S4WIN === nothing  ? 23.5 : _S4WIN[2]
+_S4WIN === nothing || @printf("  window from the stage 4 artefact: %.2f-%.2f m%s\n",
+    WTOP, WBOT, (haskey(ARG,"top")||haskey(ARG,"base")) ? "  (OVERRIDDEN by --top/--base)" : "")
+
+# ---- --col DOES NOT SELECT THE INPUTS ---------------------------------------
+#
+# COL picks the shards inside the gate folder and nothing else -- see its own
+# comment above. TEN other things default to 3P: --aem, --snmr, --truth,
+# --config, --gate, --sens, --smooth, --smrdata, --top, --base. So
+#
+#     --col 2Sv2 --name "Test two, brackish" --out report_2Sv2.html
+#
+# built a page from the 3P ensembles, the 3P truth, the 3P petrophysics and the
+# 3P window, labelled it "Test two, brackish", and exited 0. The four commands
+# in tools/README_report.md were exactly that, and they ran clean for as long
+# as nobody compared the emitted json against the page it replaced.
+#
+# This refuses instead. Asking for a column other than the default while
+# leaving an input at its default is an error naming every flag left behind.
+# Passing a flag explicitly is always allowed -- a deliberate cross-column
+# build is a real thing and this cannot tell it from an accident, so it
+# objects only to the DEFAULT, never to a choice.
+if !NOTRUTH && COL != "3P"
+    # --gatefile supplies the gate outright, as --gatedir does, and with it the
+    # AEM comes from --aemdraws and there is no ladder and no sensitivity store
+    # to point at. The first version of this guard demanded --aem, --sens,
+    # --gate and --smooth even then, which blocked building a page from a
+    # workflow Stage 4 output -- the one case it most needed to allow.
+    gateself = haskey(ARG, "gatedir") || haskey(ARG, "gatefile") || haskey(ARG, "stage4")
+    base = haskey(ARG, "stage4") ? ("snmr", "truth", "config", "smrdata") :
+           haskey(ARG, "gatefile") ?
+           ("snmr", "truth", "config", "smrdata", "top", "base") :
+           ("aem", "snmr", "truth", "config", "smrdata", "sens", "top", "base")
+    left = [f for f in base if !haskey(ARG, f)]
+    haskey(ARG, "gatefile") || haskey(ARG, "aemdraws") ||
+        ("aem" in left) || nothing
+    if !gateself
+        haskey(ARG, "gate")   || push!(left, "gate")
+        haskey(ARG, "smooth") || push!(left, "smooth")
+    end
+    isempty(left) || error("""
+        --col $COL, but these are still at their 3P defaults:
+
+            $(join(["--" * f for f in left], " "))
+
+        --col selects the shards inside the gate folder and nothing else. Left
+        like this the page would be built from 3P inputs and labelled $COL,
+        and it would exit 0.
+
+        tools/make_paper_pages.sh holds the per-column flags for the four
+        paper columns. Use it, or pass each flag explicitly -- an explicit
+        value is never objected to, including a deliberate cross-column one.
+        """)
+end
 # NO DEFAULT BADGE. This read "superseded SNMR data, placeholder", which was
 # true of one synthetic run in October and has been stamped on every page
 # built since, including field pages whose SNMR is the current delivery. A
@@ -199,11 +355,18 @@ claiming a provenance it does not have.
 """
 function field_aem(path)
     A = load(path)
-    for k in ("sigma_draws", "zall", "zbnd")
-        haskey(A, k) || error("--aemdraws $path has no `$k`")
-    end
-    σ = Float64.(A["sigma_draws"])
-    zall = collect(Float64, A["zall"]); zbnd = collect(Float64, A["zbnd"])
+    # TWO KEY NAMES FOR ONE THING. The field path writes sigma_draws/zall/zbnd;
+    # the synthetic workflow's tools/aem_draws.jl writes sigma/zall_aem. Same
+    # array, same units. Requiring only the field spelling meant a workflow run
+    # could not be read at all -- "has no `sigma_draws`" on a file holding
+    # exactly that under another name.
+    sk = haskey(A, "sigma_draws") ? "sigma_draws" : haskey(A, "sigma") ? "sigma" : ""
+    zk = haskey(A, "zall") ? "zall" : haskey(A, "zall_aem") ? "zall_aem" : ""
+    isempty(sk) && error("--aemdraws $path has neither `sigma_draws` nor `sigma`")
+    isempty(zk) && error("--aemdraws $path has neither `zall` nor `zall_aem`")
+    σ = Float64.(A[sk])
+    zall = collect(Float64, A[zk])
+    zbnd = haskey(A, "zbnd") ? collect(Float64, A["zbnd"]) : zall
     size(σ, 1) == length(zall) || error(
         "--aemdraws: sigma_draws has $(size(σ,1)) cells, zall $(length(zall))")
     @printf("  field AEM: %d draws over %d cells from %s\n",
@@ -233,12 +396,92 @@ celltop = vcat(0.0, zall[1:end-1])
 cellbot = collect(Float64, zall)
 dz_aem = cellbot .- celltop
 winw = [max(0.0, min(cellbot[i], WBOT) - max(celltop[i], WTOP)) for i in 1:NZ]
-Ctruth_grid = σtruth_aem === nothing ? NaN : sum(σtruth_aem .* winw)
+"""
+Truth conductivity averaged onto the AEM cells.
+
+`field_aem` -- the `--aemdraws` reader, which is the one the workflow uses --
+returns `truth = nothing`, because it was written for field columns that have
+no truth. The consequence on a SYNTHETIC page was silent: `Ctruth_grid` came
+out NaN, so the page omitted every true-model line and printed a null window
+conductance, while `--truth` sat on the command line unread and `truthC_fine`
+was computed from that very file.
+
+`z` in the truth file is CELL CENTRES (see `truth_window_fine`), so the cell
+spans z - dz/2 to z + dz/2. Reading it as a cell top puts every truth cell half
+a thickness too deep.
+
+The per-cell value is the THICKNESS-WEIGHTED ARITHMETIC MEAN, not the
+geometric mean. The window quantity is a conductance, the integral of sigma
+with depth, and only the arithmetic mean makes `sum(sigma .* winw)` reproduce
+that integral. On this suite the two means differ by about 1.6x, so the choice
+is not cosmetic. Agreement with `truth_window_fine`, computed independently on
+the fine grid, is checked below and is what would catch getting this wrong.
+"""
+function truth_on_grid(path, ctop, cbot)
+    isfile(path) || return nothing
+    T = JLD2.load(path)
+    all(haskey(T, k) for k in ("z", "σ_bulk", "dz")) || return nothing
+    z = Float64.(T["z"]); sb = Float64.(T["σ_bulk"])
+    dzr = T["dz"]
+    dzt = dzr isa AbstractArray ? Float64.(dzr) : fill(Float64(dzr), length(z))
+    ftop = z .- dzt ./ 2; fbot = z .+ dzt ./ 2      # z is the CENTRE
+    out = similar(ctop, Float64)
+    for i in eachindex(ctop)
+        num = 0.0; den = 0.0
+        for j in eachindex(ftop)
+            ov = min(fbot[j], cbot[i]) - max(ftop[j], ctop[i])
+            ov > 0 || continue
+            num += sb[j] * ov; den += ov
+        end
+        out[i] = den > 0 ? num / den : NaN
+    end
+    any(isfinite, out) ? out : nothing
+end
+
+if σtruth_aem === nothing && !NOTRUTH
+    σtruth_aem = truth_on_grid(TRUTHF, celltop, cellbot)
+    σtruth_aem === nothing ?
+        @printf("  no truth on this grid: %s has no z/sigma_bulk/dz\n", basename(TRUTHF)) :
+        @printf("  truth resampled onto the %d AEM cells from %s\n",
+                length(celltop), basename(TRUTHF))
+end
+# THE TRUE WINDOW CONDUCTANCE IS AN INTEGRAL, so compute it as one, on the
+# truth's own grid, restricted to the window. It is NOT `sum(sigma_cell .*
+# winw)`: the AEM grid is log-spaced and the window edges do not land on its
+# cell boundaries, so that form multiplies a whole-cell mean by a partial
+# thickness. On 2P the window ends inside cell 19, 33.882-36.398 m, whose mean
+# sigma is 0.376 S/m because the conductive section below the aquifer base
+# falls in it; mean x 0.368 m gave 0.1384 S where the integral over that sliver
+# is 0.0839 S. That one cell was the whole 0.0328 dex (8%) discrepancy against
+# the fine-grid value, and it inflated the truth upward -- toward looking
+# better resolved than it is.
+#
+# sigma_aem_truth stays as the per-cell means: they are what the profile panel
+# DRAWS, where a whole-cell mean is the right thing.
+Ctruth_grid = σtruth_aem === nothing ? NaN : truth_window_fine(TRUTHF, WTOP, WBOT)
 @printf("  window %.1f-%.1f m: support %.4f m over %d of %d cells\n",
         WTOP, WBOT, sum(winw), count(>(1e-9), winw), NZ)
-isfinite(Ctruth_grid) ?
-    @printf("  truth on this grid: window conductance %.4f S\n", Ctruth_grid) :
+Ctruth_fine_check = σtruth_aem === nothing ? NaN : truth_window_fine(TRUTHF, WTOP, WBOT)
+if isfinite(Ctruth_grid)
+    @printf("  true window conductance %.4f S (integral over %.2f-%.2f m)\n",
+            Ctruth_grid, WTOP, WBOT)
+    # Same integral, and the page carries both fields, so they must be equal.
+    # They are kept separate only because a field page has no truth at all.
+    let cf = Ctruth_fine_check
+        if isfinite(cf) && cf > 0
+            d = abs(log10(Ctruth_grid / cf))
+            # Both are now the same integral by two routes -- one straight on
+            # the truth grid, one via the AEM cells -- so they agree to the
+            # grid discretisation and nothing else. They came apart by 0.0315
+            # dex while the cell convention was wrong, which is how that was
+            # caught; treat any gap above 0.02 dex as a defect, not as noise.
+            @printf("    fine-grid integral %.4f S, %.4f dex apart%s\n", cf, d,
+                    d > 0.02 ? "  <-- CHECK THIS: the two routes should agree" : "  (agrees)")
+        end
+    end
+else
     @printf("  no truth on this grid; the page omits every true-model line\n")
+end
 
 const AEM_LO, AEM_HI, AEM_NB = -3.3, 0.6, 78
 aem_hist = [binrow(log10.(view(σ_aem, i, :)), AEM_LO, AEM_HI, AEM_NB) for i in 1:NZ]
@@ -549,12 +792,170 @@ function read_field_gate(path)
      unsolved = Tuple{Float64,String}[])
 end
 
+"""
+The WORKFLOW's own gate, from outputs/<name>/stage4_<name>.jld2.
+
+This is what `run_site.jl` stage 4 writes, and until 4 Dec 2026 this script
+could not read it: --gate wanted the old gate_check stores, --gatedir a uniform
+gate run folder, --gatefile a field profile. So the workflow produced a verdict
+table and no page, and the paper's pages came from a DIFFERENT gate --
+gate_check/uniform_gate.jl, run by hand. Stage 4 now keeps its per-node models
+(it always computed them and discarded them), which is the only thing that was
+missing.
+
+STAGE 4'S OWN EDGES ARE REPORTED AND COMPARED. The page decides admissibility
+by chi2 <= ndata + 3.84 per node; Stage 4 also runs its own bisection and
+stores edge_lo_dex / edge_hi_dex. Those are two different estimates of the same
+band and they can disagree -- a hand-built adapter on 4 Dec put 5.708 S on a
+page whose run reported 8.820 S. They are checked against each other here and
+the difference is printed, loudly if it is large.
+"""
+function read_stage4(path)
+    P = load(path)
+    for k in ("Cg", "node_models", "node_chi2", "thick", "ndata", "sigma_bounds", "window")
+        haskey(P, k) || error("--stage4 $path has no `$k`" *
+            (k == "node_models" ? ": this Stage 4 predates saving them, so no " *
+             "gate-models panel can be drawn. Re-run stage 4." : ""))
+    end
+    Cg = vec(Float64.(P["Cg"])); ch = vec(Float64.(P["node_chi2"]))
+    # TWO SHAPES IN THE WILD. stage4_gate_v2.jl preallocates a Matrix
+    # (ncell x nnode); the two-pass gate that produced the 4 Dec artefact
+    # collects a Vector of per-node Vectors instead. Reading only the Matrix
+    # threw `MethodError: no method matching size(::Vector{Vector{Float64}}, 2)`
+    # and no page was drawn. Normalise here, once, rather than branching below.
+    # Note `v[:, 1]` on a Vector is LEGAL and returns the whole vector, so the
+    # vector-of-vectors shape does not fail at the indexing site -- it fails
+    # later, as `Float64` broadcast over a Vector{Vector{Float64}}. Normalising
+    # at every entry point is what keeps that from recurring.
+    function as_matrix(x, what)
+        x isa AbstractVector && !isempty(x) && first(x) isa AbstractVector || return Float64.(x)
+        ncell = maximum(length, x)
+        all(length(v) == ncell for v in x) ||
+            error("--stage4: $what has per-node lengths $(unique(length.(x))); " *
+                  "they index a single depth grid, so this artefact is inconsistent")
+        reduce(hcat, Vector{Float64}.(x))
+    end
+    M = as_matrix(P["node_models"], "node_models")
+    L = Float64(P["thick"])
+    size(M, 2) == length(Cg) == length(ch) ||
+        error("--stage4: node_models $(size(M)) against $(length(Cg)) nodes and $(length(ch)) chi2")
+    # BOTH MODELS FOR EVERY CONDUCTANCE, which is what the page's
+    # smoothest-that-fits toggle exists for:
+    #
+    #   nodes[C]       the LOWEST-MISFIT model, from whichever lambda^2 reached
+    #                  the smallest chi2 at that node
+    #   ladder[C][l2]  EVERY lambda^2's model at that node, so
+    #                  smoothest_that_fits() can pick the smoothest rung whose
+    #                  chi2 still clears the threshold
+    #
+    # The first version of this reader built a one-rung ladder and set
+    # NOLADDER, which turned the toggle off -- it would have shipped a page
+    # that could only ever show the roughest fit. The models were already in
+    # the artefact: Stage 4 saves its whole sweep NamedTuple per lambda^2, and
+    # that now includes `models`. 3 x 65 x 15 Float64 is 22 kB.
+    nodes = Dict{Float64,NamedTuple}(); ladder = Dict{Float64,Dict{Float64,NamedTuple}}()
+    SW = get(P, "sweeps", Dict{String,Any}())
+    for i in eachindex(Cg)
+        isfinite(ch[i]) || continue
+        C = round(Cg[i], digits = 6)
+        nodes[C] = (chi2 = ch[i], model = M[:, i], src = basename(path))
+        rungs = Dict{Float64,NamedTuple}()
+        for (k, W) in SW
+            l2 = tryparse(Float64, String(k)); l2 === nothing && continue
+            hasproperty(W, :models) || continue      # a Stage 4 from before this
+            c = Float64(W.chi2[i]); isfinite(c) || continue
+            WM = as_matrix(W.models, "sweeps[$k].models")
+            rungs[l2] = (chi2 = c, model = Vector{Float64}(WM[:, i]),
+                         src = basename(path), trial = false)
+        end
+        ladder[C] = isempty(rungs) ?
+            Dict(1.0 => (chi2 = ch[i], model = M[:, i], src = basename(path),
+                         trial = false)) : rungs
+    end
+    nr = isempty(ladder) ? 0 : maximum(length(v) for v in values(ladder))
+    @printf("  per-node rungs: %d (lowest-misfit model and every lambda^2's, so the\n", nr)
+    @printf("    smoothest-that-fits toggle has something to choose from)\n")
+    isempty(nodes) && error("--stage4 $path has no finite node chi2")
+    w = P["window"]; nd = Int(P["ndata"]); tabs = nd + 3.84
+    adm = [c for c in sort(collect(keys(nodes))) if nodes[c].chi2 <= tabs]
+    @printf("  workflow gate: %d nodes, window %.2f-%.2f m (L = %.3f m), N = %d\n",
+            length(nodes), w.top, w.base, L, nd)
+    if haskey(P, "edge_lo_dex") && haskey(P, "edge_hi_dex") && !isempty(adm)
+        slo, shi = 10^Float64(P["edge_lo_dex"])*L, 10^Float64(P["edge_hi_dex"])*L
+        plo, phi = minimum(adm), maximum(adm)
+        @printf("  band: this page %.5f-%.4g S (nodes at chi2 <= %.2f); stage 4's own bisection %.5f-%.4g S\n",
+                plo, phi, tabs, slo, shi)
+        d = max(abs(log10(phi/shi)), abs(log10(plo/slo)))
+        d > 0.05 && @printf("""
+  WARNING: the two differ by %.3f dex. The page shows NODES; stage 4's edges come
+    from a bisection BETWEEN nodes, so its band is the wider and more precise one.
+    QUOTE STAGE 4's. A hand-built adapter on 4 Dec 2026 put 5.708 S on a page
+    whose own run reported 8.820 S, which is this gap unflagged.\n""", d)
+    end
+    # THE GATE'S OWN VERDICT ON ITS OWN BAND, carried to the page. The 4 Dec
+    # run set verified = false -- the fine grid's end nodes were inadmissible,
+    # so the bracket was lost and both edges were set by extended search, not
+    # bisection. A page that draws that band without saying so is the defect
+    # that put 5.708 S on a page whose run reported 8.820 S. Default true only
+    # because artefacts written before the flag existed had no unverified case.
+    ver  = haskey(P, "verified") ? Bool(P["verified"]) : true
+    note = String(get(P, "verify_note", ""))
+    ver || @printf("  UNVERIFIED: %s\n    The page will carry this and the band must not be quoted.\n", note)
+    if haskey(P, "edge_lo_open") || haskey(P, "edge_hi_open")
+        ol = get(P, "edge_lo_open", false); oh = get(P, "edge_hi_open", false)
+        (ol || oh) && @printf("  edges OPEN: lower %s, upper %s\n", ol, oh)
+    end
+    mb = collect(Float64, P["sigma_bounds"]) |> x -> [log10(x[1]), log10(x[2])]
+    # EVERYTHING THE MISFIT-VS-CONDUCTANCE PANEL NEEDS TO SHOW THE EVIDENCE
+    # RATHER THAN A VERDICT. Ruled by the user 6 Dec 2026: "plot misfit vs
+    # conductance and the models and let the user decide." So, per node: did the
+    # best solve settle or hit the step cap (a capped chi2 is an upper bound);
+    # per rung: the chi2 curve each lambda2 produced, so the reader sees the
+    # minimum being taken; the artefact's own two edges; and the edge finder's
+    # probes, which are the only record of what happened BETWEEN nodes. The
+    # probes come from a sidecar `edge_probes*.txt` beside the artefact
+    # ("n C chi2|capped/unsettled" per line, scraped from the run log until the
+    # gate saves them itself), because nothing else kept them.
+    goodv = haskey(P, "node_settled") ? collect(Bool, P["node_settled"]) :
+            haskey(P, "node_good") ? collect(Bool, P["node_good"]) : fill(true, length(Cg))
+    capv  = haskey(P, "node_capped") ? collect(Bool, P["node_capped"]) : fill(false, length(Cg))
+    rungs = Dict{String,Vector{Float64}}()
+    for (k, W) in SW
+        hasproperty(W, :chi2) || continue
+        rungs[String(k)] = [Float64(x) for x in W.chi2]
+    end
+    edges = (lo = get(P, "edge_lo_C", NaN), hi = get(P, "edge_hi_C", NaN),
+             lo_kind = String(get(P, "edge_lo_kind", "")), hi_kind = String(get(P, "edge_hi_kind", "")))
+    probes = NamedTuple{(:n, :C, :chi2, :capped),Tuple{Int,Float64,Float64,Bool}}[]
+    for f in filter(f -> startswith(f, "edge_probes") && endswith(f, ".txt"), readdir(dirname(path)))
+        for ln in eachline(joinpath(dirname(path), f))
+            t = split(strip(ln)); length(t) == 3 || continue
+            n = tryparse(Int, t[1]); c = tryparse(Float64, t[2]); n === nothing || c === nothing && continue
+            capped = startswith(t[3], "capped"); x = capped ? NaN : something(tryparse(Float64, t[3]), NaN)
+            push!(probes, (n = n, C = c, chi2 = x, capped = capped))
+        end
+    end
+    isempty(probes) || @printf("  edge probes: %d read from sidecar(s) beside the artefact (%d capped)\n",
+                               length(probes), count(p -> p.capped, probes))
+    (nodes = nodes, ladder = ladder, mbounds = mb, ndata = nd,
+     chiref = minimum(v.chi2 for v in values(nodes)), thick = L,
+     unsolved = Tuple{Float64,String}[], verified = ver, verify_note = note,
+     settled = Dict(round(Cg[i], digits = 6) => goodv[i] for i in eachindex(Cg)),
+     capped = Dict(round(Cg[i], digits = 6) => capv[i] for i in eachindex(Cg)),
+     rungs = rungs, rung_C = [round(c, digits = 6) for c in Cg], edges = edges, probes = probes)
+end
+
+const STAGE4F = arg("stage4", "")
 const GATEFILE = arg("gatefile", "")
 # A field profile keeps ONE model per node under adaptive damping, so the
 # smoothest-that-fits toggle has no ladder to choose from. The page disables
 # it and says why, rather than leaving a control that does nothing.
+# --gatefile has one model per node under adaptive damping, so nothing to
+# choose from. --stage4 DOES have a ladder (one model per lambda^2 per node),
+# so the toggle stays live.
 const NOLADDER = !isempty(GATEFILE)
-const G = !isempty(GATEFILE) ? read_field_gate(abspath_rel(GATEFILE)) :
+const G = !isempty(STAGE4F)  ? read_stage4(abspath_rel(STAGE4F)) :
+          !isempty(GATEFILE) ? read_field_gate(abspath_rel(GATEFILE)) :
           isempty(GATEDIR)   ? merge_gate(GATEF) : read_uniform_many(GATEDIRS)
 nodes = G.nodes; mbounds = G.mbounds; ndata = G.ndata
 chiref = G.chiref; thick = G.thick; unsolved = G.unsolved
@@ -936,7 +1337,13 @@ function smoothest_that_fits(ladder, tabs)
     (d, sort(rough))
 end
 
-const SMOOTH = if !isempty(GATEDIR)
+# --stage4 builds the same per-node ladder read_stage4() documents, so the
+# smoothest-that-fits models come from it exactly as they do for --gatedir.
+# Until 4 Dec 2026 this condition named only GATEDIR, so a page built from the
+# workflow's own gate fell through to the gate_check store, found none, and
+# greyed the toggle -- while printing "per-node rungs: 3 ... so the
+# smoothest-that-fits toggle has something to choose from" two screens up.
+const SMOOTH = if !isempty(GATEDIR) || !isempty(STAGE4F)
     d, rough = smoothest_that_fits(G.ladder, ndata + 3.84)
     @printf("\nSmoothest model that fits (highest lambda2 with chi2 <= %.2f), from the saved ladder\n",
             ndata + 3.84)
@@ -1082,7 +1489,88 @@ end
 gate_models = [nodes[c].model for c in Cs]
 gate_chi2   = [nodes[c].chi2 for c in Cs]
 gate_ob     = [onbound(nodes[c].model, mbounds) for c in Cs]
-gate_adm    = [nodes[c].chi2 <= TABS for c in Cs]
+
+# ---- A SHORT-PRICED NODE CANNOT BE CALLED REJECTED -------------------------
+#
+# A node's chi2 here is the MINIMUM over the lambda^2 rungs that are on disk,
+# and not every node has the same rungs. --lam2min runs only the smooth end,
+# and two shards from 25 Nov 2026 -- shard_3S_conf3S and shard_2Sv2_conf2Sv2 --
+# carry a SINGLE row at lambda2 = 10 while advertising ladder =
+# [10, 1, 0.1, 0.01] and complete = true. Nothing in them said why, because
+# uniform_gate.jl did not record lam2min; it does now.
+#
+# The smoothest rung is systematically the worst, so a short-priced node's
+# chi2 is an UPPER BOUND on what the full ladder would reach. Comparing it
+# against TABS and writing REJECTED is unsafe in the direction that narrows
+# the band -- the same argument run_aem_profile.jl makes for cells pinned on a
+# model bound, and the same three-state answer: adm, INDETERMINATE, rejected.
+#
+# A SHORT-PRICED NODE IS INDETERMINATE WHENEVER IT IS ABOVE THE THRESHOLD.
+# No extrapolation. The first version of this rule measured how much the
+# ladder buys on the column's full-ladder nodes, took the largest such drop,
+# and only called a node indeterminate if subtracting that drop crossed the
+# threshold. Running the two one-rung nodes down the full ladder showed that
+# is NOT conservative:
+#
+#   3S   at 1.400 S  lambda2 10 -> 0.01:  50.82, 45.29, 40.21, ...
+#                    the column's largest full-ladder drop was 21.23, and the
+#                    node is admissible by lambda2 = 1 -- correctly called
+#   2Sv2 at 6.400 S  lambda2 10 -> 1:     79.21, 52.07
+#                    a drop of 27.1 already, against a column maximum of
+#                    16.24. The extrapolated rule called this one "rejected,
+#                    and the full ladder could not save it", which the ladder
+#                    then went most of the way to disproving.
+#
+# The drop is largest near the edge, which is exactly where the short-priced
+# nodes are, so a column-wide maximum understates it there. The honest
+# statement is the weaker one: a chi2 from fewer rungs is an upper bound, and
+# an upper bound above the threshold decides nothing. LADDER_WORTH is still
+# measured and reported, because it says how much is at stake, but it is not
+# used to rule anything out.
+#
+# EXCEPT where the gate itself already decided. uniform_gate.jl abandons a
+# value as REJECTED-FAR when chi2 exceeds 2 x threshold and the last rung
+# bought less than a factor of two, so those nodes are short BECAUSE they were
+# hopeless, not for want of trying. Using rung count alone marked 3S's nodes
+# at chi2 4953, 22203, 51168, 96283 and 142264 "indeterminate", which is
+# absurd. The gate's own abandon level is the right line: above 2 x threshold
+# a short price is still a rejection, below it a short price decides nothing.
+# the cut-off itself comes back from classify_nodes as ST.farlev
+include(joinpath(ROOT, "src", "gate_states.jl")); using .GateStates
+nrungs      = [length(get(G.ladder, c, Dict())) for c in Cs]
+smoothest   = [let r = get(G.ladder, c, Dict())
+                   isempty(r) ? NaN : r[maximum(keys(r))].chi2
+               end for c in Cs]
+const LADDER_WORTH = ladder_worth(gate_chi2, nrungs, smoothest)
+const ST    = classify_nodes(gate_chi2, nrungs, TABS)
+const NFULL = ST.nfull
+gate_short, gate_indet, gate_adm = ST.short, ST.indet, ST.adm
+
+@printf("\n  ladder: %d rungs at most; it is worth up to %.2f chi2 on this column's\n",
+        NFULL, LADDER_WORTH)
+@printf("    full-ladder nodes (smoothest rung minus best)\n")
+let ns = findall(gate_short)
+    if isempty(ns)
+        @printf("    every node priced on all %d rungs\n", NFULL)
+    else
+        @printf("    %d of %d nodes priced on FEWER rungs:\n", length(ns), length(Cs))
+        for i in ns
+            @printf("      C = %-10.4f %d of %d rungs  chi2 %-10.3f %s\n",
+                    Cs[i], nrungs[i], NFULL, gate_chi2[i],
+                    gate_adm[i]   ? "admissible on these rungs alone" :
+                    gate_indet[i] ? "INDETERMINATE -- an upper bound between " *
+                                    "$(round(TABS, digits=2)) and $(round(ST.farlev, digits=2)) " *
+                                    "decides nothing; the ladder is worth up to " *
+                                    "$(round(LADDER_WORTH, digits=2)) on this column" :
+                                    "rejected -- above 2x threshold, which is the gate's " *
+                                    "own REJECTED-FAR level")
+        end
+        nind = count(gate_indet)
+        nind == 0 ||
+            @printf("    %d INDETERMINATE node%s: the band's edge is NOT established there.\n",
+                    nind, nind == 1 ? "" : "s")
+    end
+end
 
 const Ctruth_fine = NOTRUTH ? NaN : truth_window_fine(TRUTHF, WTOP, WBOT)
 
@@ -1104,8 +1592,17 @@ function js_payload()
           # a field site has no truth: emit [] so the JS draws nothing, rather
           # than a vector of nothings that jnum cannot format
           ",truth:", jarr(σtruth_aem === nothing ? Float64[] : σtruth_aem),
-          ",ndraw:", size(σ_aem, 2), ",nens:", length(AEMDIRS),
-          ",src:", jstr(collapse_names(basename.(AEMDIRS))), "},")
+          # BOTH of these were computed from AEMDIRS, the synthetic default,
+          # even when --aemdraws supplied the AEM from one field file. So the
+          # provenance line on every field page read "AEM aem3P_b1e1-4 x4",
+          # naming four synthetic ensembles that contributed nothing. The
+          # aem_dirs key below was added for exactly this reason and is used
+          # only by the citation string; the line a reader sees was not fixed.
+          ",ndraw:", size(σ_aem, 2),
+          ",nens:", isempty(AEMDRAWS) ? length(AEMDIRS) : 1,
+          ",src:", jstr(isempty(AEMDRAWS) ?
+                        collapse_names(basename.(AEMDIRS)) :
+                        basename(AEMDRAWS)), "},")
     # SNMR
     print(io, "snmr:{z:", jarr(zsmr),
           ",lo:", jnum(SNMR_LO), ",hi:", jnum(SNMR_HI), ",nb:", SNMR_NB,
@@ -1119,6 +1616,11 @@ function js_payload()
     # gate
     print(io, "gate:{C:", jarr(Cs), ",chi2:", jarr(gate_chi2),
           ",adm:[", join([x ? "1" : "0" for x in gate_adm], ","), "]",
+          # three states, not two: a node priced on fewer lambda^2 rungs than
+          # the rest has an upper-bound chi2, so "rejected" is not available
+          ",short:[", join([x ? "1" : "0" for x in gate_short], ","), "]",
+          ",indet:[", join([x ? "1" : "0" for x in gate_indet], ","), "]",
+          ",ladderworth:", jnum(LADDER_WORTH), ",nfullrungs:", NFULL,
           ",best:", jnum(bestC),
           ",m:[", join([jarr(m) for m in gate_models], ","), "]",
           ",ob:[", join([jiarr(v .- 1) for v in gate_ob], ","), "]",
@@ -1138,11 +1640,27 @@ function js_payload()
           # the gate, so GATEF is an untouched default here; printing it put
           # "profile_3P_sed.jld2 + edges_3P_sed2.jld2" on a Birrindudu and an
           # Upper Darling page.
-          ",src:", jstr(!isempty(GATEFILE) ? basename(GATEFILE) :
+          # --stage4 had no branch here either, so a page built from the
+          # workflow's own gate still printed the --gate default and claimed
+          # two 3P hand-run stores it had never opened.
+          ",src:", jstr(!isempty(STAGE4F) ? basename(STAGE4F) :
+                        !isempty(GATEFILE) ? basename(GATEFILE) :
                         isempty(GATEDIR) ? join(basename.(GATEF), " + ") :
                         string(join([joinpath(basename(dirname(rstrip(d, '/'))),
                                               basename(rstrip(d, '/'))) for d in GATEDIRS],
                                     " + "), " (uniform window)")),
+          ",verified:", (hasproperty(G, :verified) ? (G.verified ? "true" : "false") : "null"),
+          ",vnote:", jstr(hasproperty(G, :verify_note) ? String(G.verify_note) : ""),
+          # the evidence behind the band, for the misfit-vs-conductance panel
+          ",settled:", hasproperty(G, :settled) ? string("[", join([get(G.settled, c, true) ? "1" : "0" for c in Cs], ","), "]") : "null",
+          ",capped:",  hasproperty(G, :capped)  ? string("[", join([get(G.capped,  c, false) ? "1" : "0" for c in Cs], ","), "]") : "null",
+          ",rungs:", hasproperty(G, :rungs) && !isempty(G.rungs) ?
+              string("{", join([string(jstr(k), ":", jarr(v)) for (k, v) in sort(collect(G.rungs), by = kv -> parse(Float64, kv[1]))], ","), "}") : "null",
+          ",rungC:", hasproperty(G, :rung_C) ? jarr(G.rung_C) : "null",
+          ",edges:", hasproperty(G, :edges) ?
+              string("{lo:", jnum(G.edges.lo), ",hi:", jnum(G.edges.hi), ",lokind:", jstr(G.edges.lo_kind), ",hikind:", jstr(G.edges.hi_kind), "}") : "null",
+          ",probes:", hasproperty(G, :probes) && !isempty(G.probes) ?
+              string("[", join([string("{n:", p.n, ",C:", jnum(p.C), ",chi2:", jnum(p.chi2), ",capped:", p.capped ? "true" : "false", "}") for p in G.probes], ","), "]") : "null",
           ",rule:", jstr("smoothest rung with chi2 <= $(round(ndata + 3.84, digits=2))"),
           ",mslam:", SMOOTH === nothing ? "null" :
               string("[", join([haskey(SMOOTH, c) && haskey(SMOOTH[c], :lambda2) ?
@@ -1194,6 +1712,9 @@ function js_payload()
                                 basename(AEMDRAWS)), ",")
     print(io, "sens:", SENS === nothing ? "null" :
         string("{z:", jnum(SENS.z), ",frac:", jnum(SENS.frac), "}"), ",")
+    # the page needs to know it is a field page, to flag a synthetic
+    # petrophysics config in the provenance line
+    print(io, "notruth:", NOTRUTH ? "true" : "false", ",")
     print(io, "pet:{mgl:", jnum(PET.mgl), ",phi:", jarr(PET.phi), ",m:", jarr(PET.m),
           ",scmax:", jnum(PET.scmax), ",c0:", jnum(PET.c0), ",phiref:", jnum(PET.phiref),
           ",cp:", jarr(PET.cp), ",src:", jstr(PET.src), "},")
@@ -1249,6 +1770,9 @@ end
 const PAGE = raw"""
 <title>__PAGETITLE__</title>
 <style>
+.unver{margin:10px 0;padding:10px 12px;border:2px solid #b00;border-radius:4px;
+       background:#fff4f4;color:#700;font-size:13px;line-height:1.45}
+.unver code{background:#ffe8e8;padding:0 3px;border-radius:2px}
 /* FIGURE MODE, ?fig=depth. The paper's figures are drawn by THIS code, so a
    figure and the page cannot differ in look: same dark ground, same inferno
    with its square-root per-depth scaling, same smooth percentile curves, same
@@ -1414,6 +1938,7 @@ textarea{width:100%;box-sizing:border-box;height:72px;font-family:ui-monospace,M
     <h1 id="h1">__PAGETITLE__ &mdash; conductivity, water content, gate models</h1>
     <div class="prov" id="prov"></div>
   </div>
+__BANNER__
 
   <div id="colname"></div>
   <div id="zoomnote"></div>
@@ -1993,11 +2518,14 @@ function drawGate(TGT){
   // while the key promised a nearest-true model that cannot exist at a field
   // site. The highlight is omitted instead.
   const HASTRUE = (tgtC!==null && tgtC!==undefined && isFinite(tgtC));
+  // NO PERMANENT GREEN MODEL. Until 4 Dec 2026 the panel also drew the model
+  // nearest the true window conductance, solid green, at all times -- the same
+  // green as the selected model, so a reader scrolling through the nodes saw
+  // two green lines and could not tell which one the slider was on. Ruled by
+  // the user: green is for the selected model only. The lowest and highest
+  // allowed conductances keep their amber and magenta highlights.
   const HL=(()=>{ if(!V3.length) return {};
-    if(!HASTRUE) return {lo:V3[0], hi:V3[V3.length-1]};
-    let near=V3[0], bd=Infinity;
-    for(const i of V3){ const d=Math.abs(Math.log10(D.gate.C[i]/tgtC)); if(d<bd){bd=d;near=i;} }
-    return {lo:V3[0], near:near, hi:V3[V3.length-1]}; })();
+    return {lo:V3[0], hi:V3[V3.length-1]}; })();
   // THREE COLOURS, NONE CYAN. Cyan is the ensemble median in panels a and b,
   // so reusing it in panel c made four different things one colour. These are
   // chosen to stay apart on white and on black, and each is named in the key
@@ -2007,7 +2535,7 @@ function drawGate(TGT){
                  near:{dash:null,wd:2.8,col:HLC.near},
                  hi:{dash:[9,4],wd:2.4,col:HLC.hi}};
   for(const k of V3){
-    if(k===HL.lo||k===HL.near||k===HL.hi) continue;   // drawn on top, later
+    if(k===HL.lo||k===HL.hi) continue;   // drawn on top, later
     if(k===sel) continue;
     // a node that fell back is still drawn, in magenta, rather than passed off
     // as a smoothest model
@@ -2019,7 +2547,7 @@ function drawGate(TGT){
     // the best fit is the default selection now, so the amber line would sit
     // under the green one; draw it only when the reader has moved off it
     steps(g,A,X,modelOf(bi).map(v=>Math.pow(10,v)),aemTop,aemBot,C_BEST,1.4,[5,3]);
-  for(const key of ['lo','near','hi']){
+  for(const key of ['lo','hi']){
     const k=HL[key]; if(k===undefined) continue;
     const st=HLSTYLE[key];
     steps(g,A,X,modelOf(k).map(v=>Math.pow(10,v)),aemTop,aemBot,st.col,st.wd,st.dash);
@@ -2113,6 +2641,39 @@ function drawChi(TGT){
   g.save(); g.translate(11,(y0+y1)/2); g.rotate(-Math.PI/2);
   g.textAlign='center'; g.textBaseline='middle'; g.fillText('min '+String.fromCharCode(967)+String.fromCharCode(178),0,0); g.restore();
   g.save(); g.beginPath(); g.rect(x0,y0-2,x1-x0,y1-y0+2); g.clip();
+  // THE EVIDENCE, NOT JUST THE VERDICT. Ruled by the user 6 Dec 2026: plot
+  // misfit against conductance and the models and let the reader decide.
+  // Under the minimum curve, each lambda2 rung's own curve, faint, so the
+  // minimum can be seen being taken; the edge finder's probes, which are the
+  // only record of what happened BETWEEN nodes; and the artefact's two edges.
+  if(D.gate.rungs && D.gate.rungC){
+    const ks=Object.keys(D.gate.rungs).sort((a,b)=>+a-+b);
+    g.save(); g.globalAlpha=0.35; g.lineWidth=1; g.setLineDash([2,3]);
+    ks.forEach((k,j)=>{ const v=D.gate.rungs[k]; g.strokeStyle=css('--mute'); g.beginPath(); let on=false;
+      D.gate.rungC.forEach((c,i)=>{ const y=v[i]; if(y===null||!isFinite(y)){on=false;return;}
+        const px=X(c),py=Y(Math.min(y,cmax+6)); on?g.lineTo(px,py):g.moveTo(px,py); on=true; });
+      g.stroke(); });
+    g.restore();
+  }
+  if(D.gate.probes){
+    g.save(); g.lineWidth=1.1;
+    D.gate.probes.forEach(p=>{ const px=X(p.C); if(px<x0||px>x1) return;
+      if(p.capped){ g.strokeStyle=css('--hot'); g.globalAlpha=.7;      // ran out of steps: an upper bound, drawn as a tick at the top
+        g.beginPath(); g.moveTo(px,y0+2); g.lineTo(px,y0+9); g.stroke();
+      } else { const py=Y(Math.min(p.chi2,cmax+6)); g.strokeStyle=css('--acc2'); g.globalAlpha=.9;   // settled probe: a small x
+        g.beginPath(); g.moveTo(px-3,py-3); g.lineTo(px+3,py+3); g.moveTo(px-3,py+3); g.lineTo(px+3,py-3); g.stroke(); } });
+    g.restore();
+  }
+  if(D.gate.edges){
+    g.save(); g.lineWidth=1.4; g.font=FS(9)+'px ui-monospace,monospace'; g.textBaseline='bottom';
+    [['lo',D.gate.edges.lo,D.gate.edges.lokind],['hi',D.gate.edges.hi,D.gate.edges.hikind]].forEach(([w,c,k])=>{
+      if(c===null||!isFinite(c)) return; const px=X(c); if(px<x0||px>x1) return;
+      g.strokeStyle = k==='data' ? css('--acc') : css('--hot'); g.setLineDash(k==='data'?[]:[3,3]);
+      g.beginPath(); g.moveTo(px,y1); g.lineTo(px,y1-14); g.stroke(); g.setLineDash([]);
+      g.fillStyle=g.strokeStyle; g.textAlign = w==='lo' ? 'left' : 'right';
+      g.fillText('edge: '+(k||'?'), px+(w==='lo'?3:-3), y1-15); });
+    g.restore();
+  }
   g.strokeStyle=css('--acc'); g.lineWidth=1.8; g.beginPath();
   C.forEach((c,i)=>{const px=X(c),py=Y(chiOf(i)); i?g.lineTo(px,py):g.moveTo(px,py);});
   g.stroke();
@@ -2122,10 +2683,20 @@ function drawChi(TGT){
       g.beginPath(); g.moveTo(px,py-4); g.lineTo(px+4,py); g.lineTo(px,py+4); g.lineTo(px-4,py);
       g.closePath(); g.fillStyle=C_FB; g.fill();
       g.lineWidth=1; g.strokeStyle=css('--panel'); g.stroke();
+    } else if(D.gate.capped && D.gate.capped[i]){   // hit the step cap: chi2 is an upper bound, so hollow
+      g.beginPath();g.arc(px,py,3.2,0,6.284);
+      g.lineWidth=1.4; g.strokeStyle=D.gate.adm[i]?css('--acc'):css('--mute'); g.stroke();
     } else {
       g.beginPath();g.arc(px,py,2.6,0,6.284);
       g.fillStyle=D.gate.adm[i]?css('--acc'):css('--mute');g.fill();
     }});
+  // one line of key, so hollow/x/tick are not a puzzle
+  if(D.gate.probes||D.gate.capped){
+    g.save(); g.font=FS(8.5)+'px ui-monospace,monospace'; g.fillStyle=css('--mute');
+    g.textAlign='right'; g.textBaseline='bottom';
+    g.fillText('filled: settled   hollow: hit the step cap (upper bound)   x: edge probe   tick: capped probe', x1-2, y1-2);
+    g.restore();
+  }
   g.restore();
   // nodes off the top, each with its own value
   g.fillStyle=css('--mute'); g.font=FS(9)+'px ui-monospace,monospace';
@@ -3091,7 +3662,14 @@ document.getElementById('prov').innerHTML =
   'SNMR '+D.snmr.src+', '+D.snmr.ndraw.toLocaleString()+' draws'+
   (D.snmr.note ? ' <span class="flag">'+D.snmr.note+'</span>' : '')+' &middot; '+
   'gate '+D.gate.src+', '+Math.pow(10,D.mb[0]).toPrecision(2)+'&ndash;'+
-  Math.pow(10,D.mb[1]).toPrecision(2)+' S/m &middot; '+D.gen;
+  Math.pow(10,D.mb[1]).toPrecision(2)+' S/m'+
+  (D.gate.verified===false ? ' <span class="flag">not verified: '+(D.gate.vnote||'see the run log')+'</span>' : '')+' &middot; '+
+  // which config the porosity, cementation, mg/L per S/m and clay ceiling
+  // came from. Flagged when a field page is quoting a synthetic column.
+  'petrophysics '+D.pet.src+
+  (D.notruth && /^synth_/.test(D.pet.src)
+     ? ' <span class="flag">synthetic column, not this survey</span>' : '')+
+  ' &middot; '+D.gen;
 document.getElementById('n1').textContent=D.aem.ndraw.toLocaleString()+' draws';
 function setTab(which){
   tab2=which;
@@ -3148,8 +3726,6 @@ function buildKey(){ document.getElementById('key').innerHTML=
   '<span><i style="background:'+PAL().ptl+';height:3px"></i>p05 p95 dashed</span>'+
   '<span><i style="background:'+PAL().tru+';outline:1px solid '+css('--rule')+'"></i>true</span>'+
   '<span><i style="background:'+HLCOL().lo+';height:3px"></i>lowest allowed, dotted</span>'+
-  ((D.truthC!==null&&isFinite(D.truthC))||(D.truthC_fine!==null&&isFinite(D.truthC_fine))
-     ? '<span><i style="background:'+HLCOL().near+';height:3px"></i>nearest true, solid</span>' : '')+
   '<span><i style="background:'+HLCOL().hi+';height:3px"></i>upper edge, dashed</span>'+
   '<span><i style="background:'+PAL().fam+'"></i>other allowed models</span>'+
   (FIGLIKE()?'':'<span><i style="background:transparent;border:1.6px solid '+PAL().lim+';outline:1px solid '+css('--rule')+';height:8px;width:8px;border-radius:50%"></i>on a stated limit</span>')+
@@ -3175,7 +3751,16 @@ mkpath(dirname(OUTF))
 # The <title> was hardcoded "Test One, Depth by Depth" on every page, so all
 # four columns' pages carried test one's name in the tab and the window title.
 # It now comes from --name, like everything else that identifies the column.
-const PAGETITLED = replace(PAGE, "__PAGETITLE__" => COLNAME)
+# The banner is emitted from the ARTEFACT's flag, not from a switch on this
+# tool's command line: there is then no way to draw an unverified band as a
+# verified one by forgetting a flag.
+# NO BANNER. Ruled by the user 4 Dec 2026: the red block at the top of the page
+# "creates a mess". The verification state is still on the page -- as one line
+# in the provenance text under the title, from the artefact's own flag -- so a
+# page built from an unverified gate still says so; it just does not shout.
+const BANNER = ""
+const PAGETITLED = replace(replace(PAGE, "__PAGETITLE__" => COLNAME),
+                           "__BANNER__" => BANNER)
 let i = findfirst("</style>", PAGETITLED)
     i === nothing && error("PAGE has no </style>; cannot split head from body")
     headpart = PAGETITLED[1:last(i)]

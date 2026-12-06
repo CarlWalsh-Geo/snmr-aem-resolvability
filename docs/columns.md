@@ -13,6 +13,7 @@ and most of it was measured the hard way.
 | `2P` | test two, the confined aquifer pair, and the README's worked example |
 | `3S`, `2S` | saline controls of `3P` and `2P` |
 | `3M`, `2M` | the paper's Stage 1 tags for `3P` and `2P`, see below |
+| `3W`, `2W` | saline controls on the bare lineage (88.6 m loop), `priority = secondary`; not in the paper |
 
 A saline control shares its parent's clay, porosity and water content bit for
 bit and differs *only* in pore-water conductivity, so any difference between a
@@ -21,9 +22,16 @@ in `[data].parent` and the validator refuses one that does not: comparing a
 control against the wrong parent has already produced one retracted finding in
 this project.
 
-`synthetics/config/paper_3P.toml` is the paper's test-one column and the only one
-of the six that ships. With it and `confined_aquifer.toml`, which is `2P`, you
-have the two columns `fig04`, `fig05` and `fig06` need.
+The generator configs in `synthetics/config/` are named for the section, not
+the tag: `paper_3P.toml` is test one (`3P`) and `confined_aquifer.toml` is test
+two (`2P`, the README's worked example); those two give `fig04`, `fig05` and
+`fig06` their columns. The `*_brackish*.toml` files generate the saline
+controls, and the `*_v2.toml` pair are the revised sections behind the `2Pv2`
+and `2Sv2` pages that `tools/make_paper_pages.sh` builds. `[smr] loop_side`
+in a generator config must equal `[data.loop].side` in the site config that
+reads its truth, and the generator's default when the key is absent is 88.6 m,
+not the paper's 100 m — Stage 0 refuses the mismatch (`synthetics/config/template.toml`
+says why).
 
 Note that test one is the UNCONFINED column. Figures and notes written before
 13 Oct 2026 say the opposite.
@@ -48,38 +56,31 @@ references.
 `singlepass_archive/` is read by `fig07` and **written by nothing**. It is an
 archive of an earlier grid mode and its absence is handled.
 
-## Building the 3P column, and the two things that will stop you
+## Building the 3P column, and the two things that used to stop you
 
-Both measured by a reviewer on a clean clone.
+Both were measured by a reviewer on a clean clone under the two-pass gate.
+Neither applies to `main` as of 6 Dec 2026, and both are kept here because the
+error messages are still quoted in older notes.
 
-**1. The smoke gate grid does not bracket 3P.** `smoke_2P.toml`'s
-`n_nodes_coarse = 4, n_nodes_fine = 3` fails on a `3P` column after 19 minutes
-with *"the coarse pass found 1 reachable node(s) of 4. The fine grid cannot be
-bracketed."* `3P`'s reachable range is roughly 0.0037 to 0.0215 S/m, 0.57 dex,
-and a 4-node grid 1.33 dex apart lands one node in it at best. Use:
+**1. "The fine grid cannot be bracketed."** Under the two-pass gate a 4-node
+coarse pass landed at most one node in `3P`'s 0.57-dex reachable range and the
+fine pass had nothing to span; the fix was `n_nodes_coarse = 8`. Since 4 Dec
+2026 the gate is a single pass, bound to bound (`n_nodes = 16` in production,
+`4` in `configs/smoke_2P.toml`), with no bracketing step, so the smoke config
+runs on any column. The grid is no longer column-specific; the smoke config
+keeps its `2P` name for history. See `docs/GATE.md`.
 
-```toml
-[gate]
-n_nodes_coarse = 8      # 4 does NOT bracket 3P
-n_nodes_fine   = 4
-```
-
-That brackets, and takes 53 minutes to Stage 4 post on smoke ensembles. The grid
-is column-specific, which is why the smoke config is named for `2P`.
-
-**2. Stage 5 on 3P needs `data/aem_draws_3M.jld2`, which nothing builds.**
-`configs/synth_3P.toml` points at the `3M` tag for the same reason
-`synth_2P.toml` points at `2M`: the paper's Stage 1 for that column ran under the
-older tag, and σ_bulk is identical. The chain builds `aem_draws_3P`, so:
+**2. Stage 5 on 3P needs `data/aem_draws_3M.jld2`.** `configs/synth_3P.toml`
+points at the `3M` tag for the same reason `synth_2P.toml` points at `2M`: the
+paper's Stage 1 for that column ran under the older tag, and σ_bulk is
+identical. `run_stages.sh` has made the copy itself since 13 Nov 2026 and
+prints `NOTE ... copying` when it does. The trap survives only if you drive
+`run_site.jl` directly: it prints `STAGE 1 INPUT MISSING: data/aem_draws_3M.jld2`
+early, non-fatally, and dies in Stage 5 an hour later. Then:
 
 ```bash
 cp data/aem_draws_3P.jld2 data/aem_draws_3M.jld2
 ```
-
-`run_site.jl` prints `STAGE 1 INPUT MISSING: data/aem_draws_3M.jld2` early, but
-it is non-fatal and the chain hint never mentions `3M`, so the run proceeds
-through Stages 3 and 4 and then dies in Stage 5 an hour later. A reviewer lost
-that hour.
 
 ## Why the label check exists
 

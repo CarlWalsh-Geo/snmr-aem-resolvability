@@ -1,26 +1,33 @@
 # Running the example field inversion
 
-The field workflow was retired on 12 Nov 2026 and is **not in this tree**. It
-lives in the tag `fieldrun-archive-20261112`, complete: six stages, the
-control-file loader, the reference check, and a two-site example with real data.
+The field workflow was retired on 12 Nov 2026 to the tag
+`fieldrun-archive-20261112` and **restored to the tree on 1 Dec 2026**, so the
+code is at `fieldrun/` on `main`; the tag is the 12 Nov snapshot. What is *not*
+in the tree is the example's data: `fieldrun/example/` holds a README and the
+checksums, and the two-site extract itself lives in the field archive outside
+the repository (`field_archive/udf_example/`, with its `PROVENANCE.md`), by the
+rule that no field data is committed.
 
-These are the instructions for getting that example running again, written
-because the code being archived is not a reason for the knowledge to go with it.
-Everything below was measured on the machine the workflow was developed on, a
-12-core box with 31 GB, during the one full-mode run that completed.
+These are the instructions for running that example, written because the code
+being archived was not a reason for the knowledge to go with it. Everything
+below was measured on the machine the workflow was developed on, a 12-core box
+with 31 GB, during the one full-mode run that completed.
 
 Read the whole page before starting. The example takes **1 hour 48 minutes**,
 and three of the five things that can go wrong cost most of that before they
 show themselves.
 
-## 1. Restore it
+## 1. Put the example data in place
+
+The code is already in the tree. Copy the example data from the field archive
+into `fieldrun/example/` and check it against `fieldrun/example/SHA256SUMS`:
 
 ```bash
-git checkout fieldrun-archive-20261112 -- fieldrun
+cp -r /path/to/field_archive/udf_example/* fieldrun/example/
+(cd fieldrun/example && sha256sum -c SHA256SUMS)
 ```
 
-That brings back 40 files under `fieldrun/`, including the example data, which
-is real: two SNMR soundings as Vista Clara `.mat` files, the AEM soundings and
+The data is real: two SNMR soundings as Vista Clara `.mat` files, the AEM soundings and
 system descriptor, a clipped nav GeoParquet, and the site and metadata tables.
 Nothing else needs downloading. `fieldrun/example/SHA256SUMS` and
 `PROVENANCE.md` record where each file came from.

@@ -42,6 +42,7 @@ using JLD2, Statistics, Printf, LinearAlgebra, Random
 const HERE = @__DIR__; const ROOT = normpath(joinpath(HERE, ".."))
 include(joinpath(ROOT, "src", "config.jl")); using .SiteConfig
 
+include(joinpath(ROOT, "src", "runout.jl")); using .RunOut
 const ARG = Dict{String,String}()
 let i = 1
     while i <= length(ARGS)
@@ -79,9 +80,19 @@ function main()
     cfg  = SiteConfig.resolve(CFGPATH)
     info = SiteConfig.assertvalid(cfg; root = ROOT)
     d, pr, hy, out = cfg["data"], cfg["priors"], cfg["hypothesis"], cfg["output"]
-    odir = joinpath(ROOT, out["dir"])
-    S3 = load(joinpath(odir, "stage3_$(cfg["name"]).jld2"))
-    P4 = load(joinpath(odir, "stage4post_$(cfg["name"]).jld2"))
+    # Every run gets its own folder and nothing is overwritten; the flat
+    # path below becomes a pointer to the newest run. Ruling of 21 Nov 2026.
+    obase = joinpath(ROOT, out["dir"]); mkpath(obase)
+    odir  = RunOut.run_dir(obase, "stage5", cfg["name"])
+    # INPUTS FROM obase, NOT odir -- odir is this stage's own run folder and it
+    # is empty when we get here. The same mistake was in stage4_gate_v2 and in
+    # every lifted stage that reads a prior stage: nine sites across three
+    # files. Each surfaced one run at a time, five minutes apart, because the
+    # engine stops at the first failure -- and none had ever surfaced before,
+    # since the driver has been broken since 18 Nov 2026 and this code had only
+    # ever been exercised by hand with paths supplied directly.
+    S3 = load(joinpath(obase, "stage3_$(cfg["name"]).jld2"))
+    P4 = load(joinpath(obase, "stage4post_$(cfg["name"]).jld2"))
 
     @printf("Stage 5 -- water quality under the prior.  site %s   [source: %s]\n",
             cfg["name"], SOURCE == "stage1" ? "STAGE 1 trans-D draws" : "gate p(C)  (COMPARISON ONLY)")
@@ -135,7 +146,7 @@ function main()
         @printf("  sigma_bulk over the window: p50 %.5f S/m, p5-p95 %.5f-%.5f S/m\n",
                 median(SB), quantile(SB,.05), quantile(SB,.95))
     else
-        G4 = load(joinpath(odir, "stage4_$(cfg["name"]).jld2"))
+        G4 = load(joinpath(obase, "stage4_$(cfg["name"]).jld2"))
         thick = G4["thick"]; Cg = G4["Cg"]; lhat = G4["lambda_hat"]
         SW = G4["sweeps"][string(lhat)]
         lL = -SW.phi ./ 2 .- SW.ldH ./ 2 .+ SW.ldP ./ 2
@@ -243,5 +254,9 @@ function main()
         acceptance = accept, fragile = accept < 0.10,
         swing = swing, flips = flips, undetermined = false)
     println("\nwrote ", relpath(joinpath(odir, "stage5_$(cfg["name"])$(tag).jld2"), ROOT))
+    links = RunOut.publish_run(obase, odir)
+    println("  run folder ", relpath(odir, ROOT), " -- ",
+            length(links), " pointer(s) updated in ", relpath(obase, ROOT))
 end
+
 main()

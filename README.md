@@ -18,6 +18,20 @@ so defensibly rather than to produce a number. Two properties make that possible
   stage reads only that. `test/test_stage0_roundtrip.jl` checks that the seal
   reproduces the forward operator exactly.
 
+**Where things stand (5 December 2026).** The workflow runs end to end from a
+bare clone and finishes with an HTML page. Stage 4, the gate, is a single pass
+of 16 forced conductances under the `:uniform` constraint (window cells held,
+not constrained), swept at two dampings for the band and at the ML-II damping
+for the evidence, with both edges found by bisection; it can be run as
+independent parallel parts with `run_gate_sp.sh`. The method, the admissibility
+rule, every known defect and the measured bands are in **`docs/GATE.md`** — read
+that before quoting any band. The project handover lives outside the repository
+(it quotes field-derived numbers); `docs/HANDOVER.md` gives its path and
+checksum. The one worked example is the 2P column; its 4 Dec result is a band
+whose upper edge the solver could not resolve to a single number, reported as
+such, and the verdict UNDETERMINED — the same verdict as every earlier run of
+that column.
+
 ## Install
 
 **Julia 1.12.x, not newer.** `[sources]`, which pins an unregistered dependency
@@ -28,6 +42,16 @@ fail on 1.13 as well, so the requirement is the 1.12 series rather than a
 floor. Install from
 <https://julialang.org/downloads/> or with `juliaup`; the `Manifest.toml` was
 resolved on 1.12.6.
+
+**If the machine has a system `python3` but not its development library**
+(a bare Debian or Ubuntu, for instance), PyCall's build picks that python up,
+cannot find `libpython`, and fails before HiQGA's build runs. Run
+`PYTHON="" julia --project=. install.jl` so PyCall uses Conda's python — which
+HiQGA uses anyway. Found on a bare container on 5 Dec 2026; CI never sees it
+because its runners ship the development library. A failed first install is
+not retried by `Pkg.instantiate()`: after one, run
+`PYTHON="" julia --project=. -e 'using Pkg; Pkg.build("PyCall")'` and then
+`install.jl` again.
 
 **Budget about fifteen minutes and roughly an hour of CPU** for a first install on
 a machine with no Julia depot. Most of it is Miniconda and matplotlib, pulled in by
@@ -152,11 +176,13 @@ overrides and says the provenance is not this run's.
 
 **Never quote a number from a smoke run.** At 2001 samples the hierarchical
 noise scale runs far above its production value and the gate grid is reduced
-from 16+15 nodes to 4+3, so it is a different answer rather than a smaller one.
+from 16 nodes to 4, so it is a different answer rather than a smaller one.
 For the cheapest honest check on a new column, `STAGES="truth quicklook"` runs
 in about two minutes and reports only whether the inversions fit.
 
-The seven commands it runs, if you would rather drive them yourself:
+The stages it runs, if you would rather drive them yourself (the last one
+builds the page from the gate's own artefact; it is a stage like the others and
+is skipped when the artefact has not changed):
 
 ```bash
 julia --project=. synthetics/scripts/build_truth.jl synthetics/config/confined_aquifer.toml
@@ -168,9 +194,35 @@ julia --project=. tools/smr_data.jl transd --tag 2P --label _smoke
 julia --project=. stages/stage2_snmr.jl --tier typical --conds C2 \
       --tag 2PT --label _smoke --nsamples 2001
 julia --project=. run_site.jl configs/smoke_2P.toml
+julia --project=. tools/make_report.jl --col 2P --stage4 outputs/smoke_2P/stage4_smoke_2P.jld2 \
+      --aemdraws data/aem_draws_2P.jld2 --snmr data/cond_C2_typical2PT.jld2 \
+      --truth data/truth_murray2P.jld2 --config configs/smoke_2P.toml \
+      --smrdata data/smr_data_murray2PT.jld2 --out figures/report_2P.html
 ```
 
-The first four take positional arguments, not flags. Stage 2 runs four chains
+`tools/check_page.sh`, which the production chain uses to confirm the page
+renders, drives headless Google Chrome and needs it installed; the page itself
+is a standalone HTML file and needs nothing. On a machine without Chrome the
+check says so and the page is still there.
+
+`run_site.jl` runs the gate **serially**. To run it as parallel parts instead —
+the ML-II ladder and the band sweeps together, the evidence sweeps when the
+ladder is done, the two edges when the sweeps are done, then assemble —
+use the driver, then continue from Stage 4b by hand:
+
+```bash
+./run_gate_sp.sh configs/synth_2P.toml outputs/synth_2P/runs/stage4_synth_2P_<stamp>_sp
+for s in stage4_post stage5_quality stage6_verdict; do
+    julia --project=. stages/$s.jl --config configs/synth_2P.toml; done
+```
+
+Each part is an ordinary single-process invocation of `stages/stage4_gate_v2.jl`
+with `--mode` and a shared `--rundir`; a part that dies is rerun alone. On 2P,
+4 Dec 2026, the six 16-node sweeps took 104 minutes wall; the upper edge took
+hours, for reasons `docs/GATE.md` sets out. Wiring the driver into
+`run_stages.sh` as the `site` stage's gate is the next step; it is not done.
+
+The first four commands take positional arguments, not flags. Stage 2 runs four chains
 and four ensembles whatever you ask for: `stage2_snmr.jl` holds both as
 constants and reads no flag for either, so a `--nchains 2` on that line is
 accepted and ignored. This README and `run_site.jl` both printed one until
@@ -178,8 +230,13 @@ accepted and ignored. This README and `run_site.jl` both printed one until
 
 That reaches a verdict table. It is **not a result** — 2001 samples and 50 draws
 moved the Stage 5 TDS median by 50% between two machines — but every stage runs
-and every file path is exercised. Reckon on 45 minutes to an hour and a half,
-nearly all of it Stage 4.
+and every file path is exercised. Reckon on an hour or two for the five upstream stages
+plus the sweeps; **the edge bisection can then run for hours even on the
+4-node smoke grid**, because every probe near the edge is a capped solve and
+the finder cannot converge on a capped bracket (see `docs/GATE.md`, "the
+solver's caps"). On a bare container on 5 Dec 2026 the smoke's site stage took
+twelve hours, almost all of it the edges. Until that is fixed, a smoke proves
+the paths run; it does not prove them quick.
 
 ### Running Stages 1 and 2 yourself
 
@@ -227,22 +284,23 @@ from the driver, and `run_site.jl` prints the command instead of starting a job
 that will outlive your terminal.
 
 **Stage 4 is not an MCMC, and `--nsamples` does nothing to it.** Its cost is an
-Occam solve per conductance node, plus a λ² sweep at each node and a bisection
-for the band edges. Measured, on one machine:
+Occam solve per conductance node, a λ² sweep at each node, and a bisection for
+each band edge. The grid is a single pass, bound to bound. Measured:
 
-| `[gate]` grid | outcome |
-|---|---|
-| 16 coarse + 15 fine (production) | still in the pass-1 solve at 28 minutes |
-| 4 coarse + 3 fine | reached the final edge bisection at 28 minutes |
+| `[gate] n_nodes` | run | wall time |
+|---|---|---|
+| 16 (production) | 2P, 4 Dec 2026, parts in parallel via `run_gate_sp.sh` | ~9 h |
+| 16 (production) | 3P, 5–6 Dec 2026, serial inside `run_site.jl` | 19 h of a 22 h 41 m clone-to-page run |
+| 4 (smoke) | 4P, 5 Dec 2026, bare container | 12 h, almost all of it the edges |
 
-So cutting the grid helps but **does not give Stage 4 a minutes-long mode** —
-the cost is per node, not in the node count. There is no fast path here; budget
-an hour or more, and reduce the grid only to shorten it:
+So cutting the grid **does not give Stage 4 a minutes-long mode**: the edge
+bisection costs the same however many nodes there are, and near an edge every
+probe is a capped solve the finder cannot converge on (`docs/GATE.md`, "the
+solver's caps"). Reduce the grid only to shorten the sweeps:
 
 ```toml
 [gate]
-n_nodes_coarse = 4      # production: 16
-n_nodes_fine   = 3      # production: 15
+n_nodes = 4             # production: 16; configs/smoke_2P.toml already says 4
 ```
 
 Stages 0 and 3 take seconds to minutes, and Stages 5 and 6 are quick once Stage
@@ -287,9 +345,10 @@ the screen selection pins to the base of the grid without one.
 To turn a GA ASEG-GDF AEM delivery into GeoParquet:
 
 ```bash
-python3 util/aseg_to_geoparquet.py <stem> -o out.parquet   # needs pyarrow
-python3 util/aseg_to_geoparquet.py <stem> --schema         # layout only
-python3 util/aseg_to_geoparquet.py --selftest              # no files needed
+python3 utils/field_prep/aseg_to_geoparquet.py <stem> -o out.parquet   # needs pyarrow
+python3 utils/field_prep/aseg_to_geoparquet.py <stem> --schema         # layout only
+python3 utils/field_prep/aseg_to_geoparquet.py --selftest              # no files needed
+python3 utils/field_prep/aseg_gdf.py --selftest                        # the shared reader
 ```
 
 It reads the `.dfn` layout, streams the fixed-width `.dat`, and writes one
@@ -298,6 +357,14 @@ delivery. It refuses rather than guesses in two places: if the record width in
 the `.dfn` does not match the `.dat`, and if the `.dfn` names no `EPSGCODE` on
 the coordinate fields. Checked against two real deliveries, one with a leading
 record-type marker and one without.
+
+**A site config must describe the instrument that made its data.** Its
+`[data.loop].side` must equal the truth config's `loop_side` (and `area_check`
+its square); Stage 0 refuses otherwise, naming both values. `template.toml`
+now carries `loop_side` for that reason — a column built from the template
+without it took the generator's default of 88.6 m while a site config copied
+from `synth_2P.toml` said 100 m, and the refusal arrived after seven minutes
+of successful stages (5 Dec 2026).
 
 `synthetics/README.md` documents the config schema. The two were merged because
 `src/aem_setup.jl` existed in both and diverged: the noise-seed fix landed in
@@ -315,9 +382,10 @@ defeated by a reviewer, sixteen times in total.
 | 1 | trans-dimensional AEM conductivity posterior | ~3.5 h |
 | 2 | SNMR water-content posterior on the Stage 1 median kernel | hours |
 | 3 | the pre-registered interval and the water criterion | minutes |
-| 4 | the admissible conductance band, the clay-free bound, the floor | ~1 h |
+| 4 | the admissible conductance band (16 nodes, `:uniform`, edges by bisection), the clay-free bound, the floor | ~2 h sweeps + edges; parallel via `run_gate_sp.sh` |
 | 5 | pore-water salinity under the Stage 0 priors | minutes |
 | 6 | the verdict table | seconds |
+| report | the HTML page from the Stage 4 artefact; fingerprinted on it | a minute |
 
 ## The examples
 
@@ -356,8 +424,10 @@ truth `.jld2` embeds the Julia version string and a serialised `Dict`, so its
 SHA-256 differs between machines and between Julia patch versions while every
 number is identical — measured on three machines and two patch versions.
 
-The config and noise-seed tests run anywhere. The four integration tests need stage
-outputs and skip, loudly, without them.
+The config and noise-seed tests run anywhere. The integration tests need stage
+outputs and skip, loudly, without them -- eleven files carry a skip of that kind
+as of 6 Dec 2026, so a count here would go stale; the suite's own summary names
+each one it skipped.
 
 ## Figures
 
@@ -389,20 +459,25 @@ treat any figure whose log names `smoke_2P.toml` as a shape check, not a result.
 interpolation when it is not. The conda environment `install.jl` builds carries
 matplotlib and numpy but **not scipy**, so the fallback is the normal path here.
 
-## The retired field workflow
+## The field workflow
 
-A field workflow ran this method on real Upper Darling Floodplain soundings. It
-was retired on 12 Nov 2026 and is in the tag `fieldrun-archive-20261112`,
-complete with a two-site example built from real data.
+A field workflow runs this method on real Upper Darling Floodplain soundings. It
+was retired to the tag `fieldrun-archive-20261112` on 12 Nov 2026 and **restored
+to the tree on 1 Dec 2026** for the uniform-window field gate and the
+multi-system merge, so `fieldrun/` is live code, not an archive: six stages, the
+control-file loader, the reference check, and `fieldrun/README.md` as its guide.
+The tag remains the 12 Nov snapshot.
 
-`docs/field_run.md` is the instructions for getting that example running again:
-how to restore it, what the stages cost, the five traps, and what the workflow
-never established. Read it before trusting any number from a restored run.
+**The example's field data is not in this repository.** `fieldrun/example/`
+holds a README and the checksums only; the two-site extract itself — SNMR `.mat`
+files, AEM soundings, nav — lives in the field archive outside the tree
+(`field_archive/udf_example/`, with its `PROVENANCE.md`), by the standing rule
+that no field data and nothing derived from it is committed. `docs/field_run.md`
+is the instructions for running the example from that archive: what the stages
+cost, the five traps, and what the workflow never established.
 
-```bash
-git checkout fieldrun-archive-20261112 -- fieldrun   # bring it back
-git show fieldrun-archive-20261112:fieldrun/README.md   # or just read it
-```
+A Gadi task farm for the field runs (`fieldrun/hpc/`: `submit.sh`, `farm.pbs`,
+`run_task.sh`) is on the branch `origin/carl/gadi-batch`, not on `main`.
 
 ## Citing and licence
 

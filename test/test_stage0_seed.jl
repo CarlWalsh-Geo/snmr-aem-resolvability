@@ -20,6 +20,7 @@ using Test, JLD2
 
 const S0_ROOT = normpath(joinpath(@__DIR__, ".."))
 const S0_CFG  = joinpath(S0_ROOT, "configs", "smoke_2P.toml")
+isdefined(@__MODULE__, :SiteConfig) || include(joinpath(S0_ROOT, "src", "config.jl"))
 
 # The inputs Stage 0 needs are stage products and are not committed, so this is
 # a skip and not a failure when they are absent -- said out loud, because a
@@ -31,7 +32,25 @@ let need = [joinpath(S0_ROOT, "data", "truth_murray2P.jld2"),
     if !isempty(missing_inputs)
         @info "SKIPPED test_stage0_seed: Stage 0 inputs absent" missing_inputs
     else
-        art = joinpath(S0_ROOT, "outputs", "synth_2P", "stage0_synth_2P.jld2")
+        # ASK THE CONFIG WHERE IT WRITES. This was hardcoded to
+        # outputs/synth_2P/stage0_synth_2P.jld2 while driving
+        # configs/smoke_2P.toml -- the cheap config, the production path. It
+        # only held because that smoke config declared name = "synth_2P" and
+        # dir = "outputs/synth_2P", which is the very thing that let a smoke
+        # run overwrite a production verdict table. Giving smoke its own name
+        # on 2 Dec 2026 broke this assertion, which is the correct outcome:
+        # the coupling was the defect, in the same shape as
+        # test_gate_acceptance.jl keying its expectation table on a name a
+        # smoke run also claimed.
+        #
+        # SiteConfig.resolve is what run_site.jl uses, so this test and the
+        # driver now agree about the destination by construction rather than
+        # by two people typing the same string.
+        local art
+        let cfg = SiteConfig.resolve(S0_CFG)
+            art = joinpath(S0_ROOT, cfg["output"]["dir"],
+                           "stage0_$(cfg["name"]).jld2")
+        end
         rm(art, force = true)
         p = run(pipeline(Cmd(`$(Base.julia_cmd()) --project=$S0_ROOT
                               $(joinpath(S0_ROOT, "stages", "stage0_inputs.jl"))

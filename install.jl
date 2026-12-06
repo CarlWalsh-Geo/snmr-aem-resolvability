@@ -99,6 +99,14 @@ using Pkg
 # README said "a red `Error building HiQGA` scrolling past is the normal path";
 # on these depots it does not scroll past, because this swallowed it.
 const STEP1 = Ref{Union{Nothing,Exception}}(nothing)
+# PYTHON="" BEFORE ANYTHING BUILDS. PyCall's build picks up whatever `python3`
+# is on PATH; on a bare Debian (5 Dec 2026) that was the system 3.11 with no
+# development library, and the build died with "Couldn't find libpython" BEFORE
+# HiQGA's build -- the one this script expects to fail -- ever ran. An empty
+# PYTHON makes PyCall use Conda's python, which is the python HiQGA's build
+# installs and uses anyway, so there is one python rather than two. CI never
+# saw the failure because its runners ship libpython3-dev.
+ENV["PYTHON"] = ""
 try
     Pkg.instantiate()
     @info "instantiate completed with no workaround needed"
@@ -113,6 +121,31 @@ catch e
         println("    | ... ", max(length(ls) - 14, 0), " earlier lines omitted")
         for l in ls[max(end - 13, 1):end]
             println("    | ", l)
+        end
+    end
+end
+
+# A FAILED FIRST ATTEMPT IS NOT RETRIED BY instantiate(). It skips a build it
+# has already tried, so a second run went straight to "PyCall not properly
+# installed. Please run Pkg.build("PyCall")" and stopped at step 2 exactly as
+# the first had. Do what that message says, here, so one command is enough on
+# the second run as well as the first.
+# TOLERANT, like step 1. Under a long depot path conda writes its launcher with
+# `#!/usr/bin/env python` and no `python` exists yet, so this build fails too --
+# and when it was a bare call it took the whole script down BEFORE step 2, the
+# step that creates the alias to fix exactly that. CI's "long depot path" job
+# caught it on 5 Dec 2026 (the first run after this step was added). The build
+# is retried in step 3, with conda's bin on PATH.
+let ok = try; @eval using PyCall; true; catch; false; end
+    if !ok
+        @info "step 1b/4  PyCall did not load; building it on Conda's python (a failed earlier build is not retried by instantiate)"
+        try
+            Pkg.build("PyCall")
+        catch e
+            @info "  PyCall's build failed here; retried in step 3 once conda's bin is on PATH"
+            let ls = filter(!isempty, strip.(split(sprint(showerror, e), "\n")))
+                for l in ls[max(end - 5, 1):end]; println("    | ", l); end
+            end
         end
     end
 end
@@ -156,6 +189,14 @@ end
 
 @info "step 3/4  building HiQGA with conda's bin on PATH"
 ENV["PATH"] = bin * ":" * ENV["PATH"]
+# PyCall first if it still does not load: with conda's bin on PATH the
+# env-python shebang now resolves to the alias step 2 made.
+let ok = try; @eval using PyCall; true; catch; false; end
+    if !ok
+        @info "  rebuilding PyCall with conda's bin on PATH"
+        Pkg.build("PyCall")
+    end
+end
 Pkg.build("HiQGA")
 
 @info "step 4/4  finishing and loading everything"

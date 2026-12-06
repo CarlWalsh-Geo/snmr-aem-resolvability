@@ -5,7 +5,7 @@ a list of real sites. Two AEM systems are supported: SkyTEM (the Upper Darling
 Floodplain example) and the NRG XCite, a single-moment central-loop system.
 `example/` holds a two-site extract from Geoscience Australia's Upper Darling
 Floodplain surveys so the workflow can be run and checked end to end. See
-`example/PROVENANCE.md`, which also states the release position on that data.
+`field_archive/udf_example/PROVENANCE.md` (outside the repository), which also states the release position on that data.
 
 ## Layout
 
@@ -14,7 +14,7 @@ common/   fieldconfig.jl      the control file, read once and validated
           stage_prelude.jl    what every stage does first (see below)
           smr_setup.jl        the SNMR trans-D settings, shared by the SNMR
                               stage and its report
-          aem_lib.jl  occam_udf.jl  rockphys.jl  transform.jl
+          aem_lib.jl  occam_udf.jl  rockphys.jl
           udf_smr.jl  prerun_data.jl  prerun_lib.jl
 prep/     prep_smr.jl         a GMR field delivery -> SNMR inputs
           prep_aem_xcite.jl   the nearest XCite sounding to each SMR site -> AEM inputs
@@ -200,7 +200,10 @@ manifest, one CSV per site, and `sites.csv` (the SMR ↔ AEM pairing). A whole
 block is one pass over a very large file (tens of minutes); a pre-cut line
 subset takes seconds.
 
-**Python tools** (`tools/`, not part of the batch; need `pyarrow`):
+**Python tools** (not part of the batch; need `pyarrow`). `aseg_to_geoparquet.py`
+lives with the other field-prep scripts in `utils/field_prep/` and reads through
+the one ASEG-GDF2 reader there, `aseg_gdf.py`; `assemble_example.py` is at
+`fieldrun/tools/`:
 
 - `aseg_to_geoparquet.py` converts an ASEG-GDF2 delivery (`.dfn` + fixed-width
   `.dat`) to GeoParquet, streaming. `--schema` prints the parsed layout;
@@ -237,7 +240,7 @@ is worth knowing if more is ported:
   now resolve from an optional `[paths] ek_root` and raise a message naming the
   cause if anything reaches for them.
 - `rockphys.jl` included a file outside the repository (now vendored as
-  `common/transform.jl`), and `MAT` was an undeclared dependency. A syntax check
+  `core/transform.jl`), and `MAT` was an undeclared dependency. A syntax check
   passed both; loading the files found them.
 - `export_udf_soundings.py` needs the 4.9 GB delivery and stays a provenance
   script.

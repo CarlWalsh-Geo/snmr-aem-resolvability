@@ -539,6 +539,46 @@ function main()
             continue
         end
         @printf("   %s complete in %.1f min -> %s\n\n", cond, (time()-t0)/60, basename(f))
+        # ---- PUBLISH A STABLE PATH BESIDE THE RUN FOLDER --------------------
+        #
+        # Until 7b5743e (18 Nov 2026, "Eight ensembles, per-run output folders")
+        # this stage wrote data/cond_<C>_<tier><TAG>.jld2 directly. That commit
+        # moved the write into data/stage2/<tag>_<kind><label>_<stamp>/, which is
+        # right -- the run folder is what makes a spliced or duplicated run
+        # traceable -- but nothing else was updated, and two things still expect
+        # the flat path:
+        #
+        #   run_stages.sh:107          the engine's completion check for stage2
+        #   configs/*.toml             snmr_ensemble, in all five real columns
+        #
+        # So the engine marked a SUCCESSFUL stage2 as failed, printed
+        # "INCOMPLETE -- failed: stage2", and never ran `site`. The synthetic
+        # workflow could not complete from 18 Nov 2026 until this was found by
+        # running it on 2 Dec. CI never caught it because CI only ever
+        # --dry-runs the drivers, and its stale-detection test CREATES the flat
+        # file itself before checking the engine reacts -- so it exercised the
+        # engine against a file CI had planted and never the path this stage
+        # writes.
+        #
+        # A SYMLINK, not a copy: these are ~4.8 MB each, and `ls -l` on the
+        # link then says which run folder the current answer came from, which a
+        # copy would hide. Latest-wins is exactly what the flat path meant
+        # before 18 Nov. The run folder remains the record.
+        if cond != "C4"
+            link = joinpath(OUT, basename(f))
+            try
+                (islink(link) || isfile(link)) && rm(link)
+                symlink(relpath(f, OUT), link)
+                @printf("   published %s -> %s\n\n", basename(link),
+                        relpath(f, OUT))
+            catch e
+                # Never fail a finished inversion over a convenience link, but
+                # say so loudly: downstream will not find its input.
+                @warn("could not publish the stable path; run_stages.sh and " *
+                      "configs/*.toml snmr_ensemble will not find this output",
+                      link, target = f, exception = e)
+            end
+        end
     end
     println("done")
 end

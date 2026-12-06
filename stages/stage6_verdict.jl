@@ -25,6 +25,7 @@ using JLD2, Statistics, Printf, Dates
 const HERE = @__DIR__; const ROOT = normpath(joinpath(HERE, ".."))
 include(joinpath(ROOT, "src", "config.jl")); using .SiteConfig
 
+include(joinpath(ROOT, "src", "runout.jl")); using .RunOut
 const ARG = Dict{String,String}()
 let i = 1
     while i <= length(ARGS)
@@ -42,10 +43,20 @@ function main()
     cfg  = SiteConfig.resolve(CFGPATH)
     info = SiteConfig.assertvalid(cfg; root = ROOT)
     d, hy, out, pr = cfg["data"], cfg["hypothesis"], cfg["output"], cfg["priors"]
-    odir = joinpath(ROOT, out["dir"])
-    S3 = load(joinpath(odir, "stage3_$(cfg["name"]).jld2"))
-    P4 = load(joinpath(odir, "stage4post_$(cfg["name"]).jld2"))
-    S5 = load(joinpath(odir, "stage5_$(cfg["name"]).jld2"))
+    # Every run gets its own folder and nothing is overwritten; the flat
+    # path below becomes a pointer to the newest run. Ruling of 21 Nov 2026.
+    obase = joinpath(ROOT, out["dir"]); mkpath(obase)
+    odir  = RunOut.run_dir(obase, "stage6", cfg["name"])
+    # INPUTS FROM obase, NOT odir -- odir is this stage's own run folder and it
+    # is empty when we get here. The same mistake was in stage4_gate_v2 and in
+    # every lifted stage that reads a prior stage: nine sites across three
+    # files. Each surfaced one run at a time, five minutes apart, because the
+    # engine stops at the first failure -- and none had ever surfaced before,
+    # since the driver has been broken since 18 Nov 2026 and this code had only
+    # ever been exercised by hand with paths supplied directly.
+    S3 = load(joinpath(obase, "stage3_$(cfg["name"]).jld2"))
+    P4 = load(joinpath(obase, "stage4post_$(cfg["name"]).jld2"))
+    S5 = load(joinpath(obase, "stage5_$(cfg["name"]).jld2"))
 
     iv = hy["interval"]; wv = hy["water"]; sv = hy["salinity"]
     Xlim = Float64(sv["value"]); fresh_is_less = sv["direction"] == "less_than"
@@ -291,7 +302,7 @@ function main()
         println(f, "  \"column\": \"", jsonesc(d["column"]), "\",")
         println(f, "  \"parent\": \"", jsonesc(get(d,"parent","")), "\",")
         println(f, "  \"role\": \"", jsonesc(info.role), "\",")
-        println(f, "  \"config\": \"", jsonesc(cfg["_source"]), "\",")
+        println(f, "  \"config\": \"", jsonesc(cfg["_source_rel"]), "\",")
         println(f, "  \"generated\": \"", Dates.format(now(), "yyyy-mm-ddTHH:MM:SS"), "\",")
         println(f, "  \"verdict_overall\": \"", overall, "\",")
         println(f, "  \"rows\": [")
@@ -313,6 +324,9 @@ function main()
         for (r,v,nt) in rows; println(f, "| ", r, " | ", v, " | ", nt, " |"); end
     end
     println("wrote verdict_$(cfg["name"]).{csv,json,md} in ", out["dir"])
+    links = RunOut.publish_run(obase, odir)
+    println("  run folder ", relpath(odir, ROOT), " -- ",
+            length(links), " pointer(s) updated in ", relpath(obase, ROOT))
 
     # ---------- scoring against truth, AFTER the verdicts are fixed ----
     if get(out, "score_against_truth", false) && haskey(d, "truth")
@@ -349,4 +363,5 @@ function main()
         end
     end
 end
+
 main()

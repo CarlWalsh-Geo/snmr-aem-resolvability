@@ -28,6 +28,27 @@ case "$RUN_KIND" in smoke|production) ;;
 esac
 
 FORCE=0; DRY=0; REUSE_STALE=0
+# PREFLIGHT: the environment must actually load before an hour of work starts.
+# On a bare Debian on 5 Dec 2026 install.jl had failed (PyCall built against a
+# system python3 with no dev library), yet both dry-runs said "config valid"
+# and "7 stages listed" -- they read TOML and never load a package -- and the
+# real run died at `truth` nine minutes later with "PyCall not properly
+# installed". One `using HiQGA` here costs about twenty seconds and turns that
+# into an immediate, named failure. Skipped under --dry-run, which must keep
+# working on a fresh clone with nothing installed.
+preflight() {
+    julia --project=. -e 'using HiQGA, JLD2' >/dev/null 2>&1 && return 0
+    cat <<EOF
+  !!!   the Julia environment does not load (\`using HiQGA, JLD2\` failed).
+        Run   julia --project=. install.jl   first -- see README, Install.
+        If install.jl itself fails inside PyCall's build with "Couldn't find
+        libpython", the machine has a system python3 without its dev library;
+        run   PYTHON="" julia --project=. install.jl   so PyCall uses Conda's
+        python, which HiQGA uses anyway.
+EOF
+    exit 3
+}
+S4=""; NAME=""   # set by the report block; declared here for set -u
 while [ $# -gt 0 ]; do
     case "$1" in
         --force)        FORCE=1; shift ;;
@@ -107,6 +128,7 @@ out_of() {
         stage2)    echo "data/cond_${CONDS%%,*}_${TIER}${TAG}T.jld2" ;;
         quicklook) echo "" ;;    # cheap enough to always redo, and it is a check
         site)      echo "" ;;    # run_site.jl is itself resumable, via --from
+        report)    echo "figures/report_${TAG}${LABEL}.html" ;;
     esac
 }
 
@@ -122,6 +144,7 @@ cost_of() {
         stage2.production)    echo "~25 min measured, 8 threads" ;;
         site.smoke)           echo "~45 min, nearly all Stage 4" ;;
         site.production)      echo "~1.5 h, nearly all Stage 4" ;;
+        report.*)             echo "~1 min, reads the gate artefact" ;;
     esac
 }
 
@@ -145,6 +168,13 @@ sig_of() {
         smrdata) printf 'kind=%s|label=%s' "$RUN_KIND" "$LABEL" ;;
         stage2)  printf 'kind=%s|label=%s|tier=%s|conds=%s|nsamples=%s|ndraws=%s' \
                         "$RUN_KIND" "$LABEL" "$TIER" "$CONDS" "$NSAMPLES" "$DRAWS" ;;
+        # The page is a function of the gate artefact, so that is what is
+        # fingerprinted: a new Stage 4 makes the page STALE and it is redrawn,
+        # an unchanged one lets it skip. $S4 is set by the report block just
+        # before run_stage is called; in dry mode it is unset and the field is
+        # empty, which is harmless because dry mode draws nothing.
+        report)  printf 'kind=%s|label=%s|gate=%s' "$RUN_KIND" "$LABEL" \
+                        "$(ls -l --time-style=+%s "$S4" 2>/dev/null | awk '{print $5"@"$6}')" ;;
         *)       printf '' ;;
     esac
 }
@@ -254,8 +284,10 @@ run_stage() {
 
 wants() { case " $STAGES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
+[ "$DRY" -eq 1 ] || preflight
+
 for s in $STAGES; do
-    case "$s" in truth|quicklook|stage1|draws|smrdata|stage2|site) ;;
+    case "$s" in truth|quicklook|stage1|draws|smrdata|stage2|site|report) ;;
         *) echo "unknown stage '$s' in STAGES"; exit 2 ;;
     esac
 done
@@ -341,6 +373,45 @@ EOF
     run_stage site julia --project=. run_site.jl "$SITE_CONFIG" || true
 fi
 
+# ---- THE REPORT PAGE, from the workflow's OWN gate -------------------------
+# Added 4 Dec 2026. Until then the workflow produced a verdict table and no
+# page: make_report.jl could not read stage4_<name>.jld2, and Stage 4 did not
+# keep the per-node models the gate-models panel draws. The paper's pages came
+# from gate_check/uniform_gate.jl instead -- a different gate, run by hand.
+#
+# PLACED HERE BY LINE NUMBER, DELIBERATELY. Two earlier attempts anchored on
+# the string `if [ "$DRY" -eq 1 ]; then`, whose FIRST occurrence is inside
+# run_stage() itself. That put this block in the function body, so every stage
+# call ran it and it called run_stage again: 90 minutes of recursion spawning a
+# Julia process per cycle, under a --dry-run that should not have executed
+# anything. It belongs after the site block and before the dry-run exit, at top
+# level, so --dry-run lists it like any other stage and run_stage's own DRY
+# guard stops it running.
+if wants report && [ -z "$FAILED" ]; then
+    # The two TOML reads cost a Julia startup each, and in dry mode the Stage 4
+    # artefact does not exist yet (the site stage makes it), so testing for it
+    # would print SKIP on every dry run. Dry mode therefore lists the stage and
+    # reads nothing; run_stage's own DRY guard stops the command.
+    if [ "$DRY" -eq 1 ]; then
+        run_stage report true
+    else
+    S4=$(julia -e 'import TOML; c = TOML.parsefile(ARGS[1])
+                   print(c["output"]["dir"], "/stage4_", c["name"], ".jld2")' "$SITE_CONFIG")
+    NAME=$(julia -e 'import TOML; print(TOML.parsefile(ARGS[1])["label"])' "$SITE_CONFIG")
+    if [ ! -e "$S4" ]; then
+        echo "  SKIP  report -- no $S4; the site stage has not produced a gate"
+    else
+        run_stage report julia --project=. tools/make_report.jl \
+            --col "$TAG" --name "$NAME" --stage4 "$S4" \
+            --aemdraws "data/aem_draws_${TAG}.jld2" \
+            --snmr "data/cond_${CONDS%%,*}_${TIER}${TAG}T.jld2" \
+            --truth "$TRUTH_DST" --config "$SITE_CONFIG" \
+            --smrdata "data/smr_data_murray${TAG}T.jld2" \
+            --force --out "figures/report_${TAG}${LABEL}.html"
+    fi
+    fi
+fi
+
 echo
 # Guarded by length, NOT written as "${TIMED[@]}" bare: bash before 4.4 treats
 # the expansion of an EMPTY array under `set -u` as an unbound variable and
@@ -353,6 +424,7 @@ if [ -n "$FAILED" ]; then
     echo "INCOMPLETE -- failed:$FAILED"
     exit 1
 fi
+
 if [ "$DRY" -eq 1 ]; then
     echo "dry run only, nothing was executed"
     exit 0
