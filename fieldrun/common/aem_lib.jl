@@ -41,6 +41,11 @@ function readcsv_dict(path)
     Dict(strip(h) => raw[:, i] for (i, h) in enumerate(vec(hdr)))
 end
 
+# The bore columns are legitimately empty at a site with no paired bore:
+# pandas writes NaN as "" (export_udf_soundings.py), the Julia prep writes "NaN".
+# Read both as NaN. Every other manifest field must be present.
+optfloat(s) = isempty(strip(s)) ? NaN : parse(Float64, s)
+
 "The site manifest as a vector of named tuples."
 function manifest()
     d = readcsv_dict(joinpath(SND, "manifest.csv"))
@@ -56,8 +61,8 @@ function manifest()
       dtm_m = parse(Float64, d["dtm_m"][i]),
       plm = parse(Float64, d["plm"][i]),
       bore = d["bore"][i],
-      bore_sep_m = parse(Float64, d["bore_sep_m"][i]),
-      bore_td_m = parse(Float64, d["bore_td_m"][i])) for i in 1:n]
+      bore_sep_m = optfloat(d["bore_sep_m"][i]),
+      bore_td_m = optfloat(d["bore_td_m"][i])) for i in 1:n]
 end
 
 """

@@ -108,7 +108,8 @@ def main():
         print(f"  {r.Field_ID}: {ok_lm.sum()} LM + {ok_hm.sum()} HM gates, "
               f"height {man[-1]['height_m']:.1f} m, AEM sep {r.aem_sep_m:.0f} m, "
               f"PLM {man[-1]['plm']:.1f}")
-    pd.DataFrame(man).to_csv(f"{OUT}/manifest.csv", index=False)
+    # na_rep: aem_lib.manifest() parses the bore columns as numbers
+    pd.DataFrame(man).to_csv(f"{OUT}/manifest.csv", index=False, na_rep="NaN")
     json.dump(man, open(f"{OUT}/manifest.json", "w"), indent=1)
     print(f"wrote {OUT}/manifest.csv ({len(man)} sites)")
 
