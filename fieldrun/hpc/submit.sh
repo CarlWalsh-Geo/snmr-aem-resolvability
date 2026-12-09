@@ -29,8 +29,9 @@
 #   --waves-aem N                  AEM waves per shard (default 1: one node per
 #                                  slots-aem sites, all in parallel; AEM is the
 #                                  long pole and SNMR waits on it site by site)
-#   --slots-aem N --slots-snmr N --slots-post N   tasks per node (9 / 12 / 24)
-#   --t-aem M --t-snmr M --t-post M               minutes per task, for sizing (165 / 12 / 60)
+#   --slots-aem N --slots-snmr N --slots-post N   tasks per node (9 / 12 / 12)
+#   --t-aem M --t-snmr M --t-post M               minutes per task, for sizing (165 / 12 / 120)
+#   --threads-post N               threads for the profile step, = cores per post task (4)
 #   --monitor                      log node CPU in every job
 #
 # SIZING, from the BDU runs (Gadi normal: 48 cores, 190 GB per node).
@@ -39,7 +40,8 @@
 #         worker calls): two processes per core. 12 units per node used
 #         84 GB and 46% of the CPU, 43 min for 32 units (run 2, 25 Nov);
 #         6 per node took 70 min. ~7 GB a unit.
-#   post  one process; the profile (~200 Occam solves) is most of it. ~4 GB.
+#   post  one process; the profile (~200 Occam solves) is most of it, on
+#         --threads-post threads. ~4 GB.
 # Measured on Gadi, 26 Nov 2026 (BDU Mulan31/32, bdu_batch, two-term AEM noise,
 # marginal s): AEM 138-145 min a site (Occam 6-9 min + 200k-sample trans-D);
 # SNMR 8.3-9.3 min a ladder at 12 a node (84 GB); post 43-53 min a site.
