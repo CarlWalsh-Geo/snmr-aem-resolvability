@@ -42,8 +42,11 @@
 #   post  one process; the profile (~200 Occam solves) is most of it. ~4 GB.
 # Measured on Gadi, 26 Nov 2026 (BDU Mulan31/32, bdu_batch, two-term AEM noise,
 # marginal s): AEM 138-145 min a site (Occam 6-9 min + 200k-sample trans-D);
-# SNMR 8.3-9.3 min a ladder at 12 a node (84 GB); post 43-53 min a site. The
-# defaults below are those plus margin. Unused walltime is not charged.
+# SNMR 8.3-9.3 min a ladder at 12 a node (84 GB); post 43-53 min a site.
+# Smoke, Dec 2026: post 47-49 min a site (BDU), 66-73 min (UDF), almost all
+# of it the profile, which does not shrink at smoke sample counts; T_POST=60
+# left UDF 74 of 95 min. The defaults below are those plus margin. Unused
+# walltime is not charged.
 set -u
 die() { echo "submit.sh: $*" >&2; exit 1; }
 [ $# -ge 1 ] || die "usage: submit.sh <config> --env <env.sh> --project <code> [options]"
@@ -52,7 +55,7 @@ CFG=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); shift
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd)
 
 ENVSH=""; PROJ=""; PHASES=""; DRY=0; AFTER=""; STORAGE=""; WMAX=4; LOCAL=0; MONITOR=0
-SL_AEM=9; SL_SNMR=12; SL_POST=24; T_AEM=165; T_SNMR=12; T_POST=60; WV_AEM=1
+SL_AEM=9; SL_SNMR=12; SL_POST=24; T_AEM=165; T_SNMR=12; T_POST=120; WV_AEM=1
 while [ $# -gt 0 ]; do
     case "$1" in
         --env) ENVSH=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
