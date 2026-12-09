@@ -34,6 +34,8 @@ fi
 rm -f "$TASKLOG/failed/$ID"
 
 J() { julia --project=. "fieldrun/stages/$1" --config "$CFG" "${@:2}"; }
+# the profile alone is threaded (independent fits side by side; same result)
+JT() { julia --project=. -t "${PROFILE_THREADS:-1}" "fieldrun/stages/$1" --config "$CFG" "${@:2}"; }
 
 # step NAME CMD... : run one step of a task, once, appending to the task log
 step() {
@@ -64,7 +66,7 @@ case "$KIND" in
         step detect  J detect_aquifer.jl --site "$SITE" || rc=1
         if [ $rc -eq 0 ]; then
             soft=""
-            step profile J run_aem_profile.jl --site "$SITE" &&
+            step profile JT run_aem_profile.jl --site "$SITE" &&
             step gate    J gate_water_quality.jl --site "$SITE" || soft="$soft profile/gate"
             step report  J report_smr.jl --site "$SITE" || soft="$soft report"
             step viewer  J report_html.jl --site "$SITE" || rc=1

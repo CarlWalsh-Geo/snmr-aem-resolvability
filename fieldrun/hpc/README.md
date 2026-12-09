@@ -23,7 +23,7 @@ bash fieldrun/hpc/submit.sh <config> --local --slots-snmr 2                     
 
 - **`env.sh`** must put Julia 1.12 on the PATH and set `JULIA_DEPOT_PATH` and `REPO`.
 - **Phases:** by default they follow `[run] stages`. Choose them with `--phases aem,snmr,post,index`.
-- **Sizing:** override with `--slots-aem/-snmr/-post` (tasks per node) and `--t-aem/-snmr/-post` (minutes per task). `--wmax` caps a shard's walltime in hours (default 4); a phase whose tasks don't fit in one wave of a node is split into more shards.
+- **Sizing:** override with `--slots-aem/-snmr/-post` (tasks per node) and `--t-aem/-snmr/-post` (minutes per task). `--threads-post` sets the profile step's threads (default 4), and so the cores each post task holds. `--wmax` caps a shard's walltime in hours (default 4); a phase whose tasks don't fit in one wave of a node is split into more shards.
 
 ### Resuming
 
@@ -54,4 +54,5 @@ Run the same command again and it submits only what isn't finished.
   - 6 per node: 70 min.
   - With s integrated out, a ladder takes about 60% of the time, so 16 per node is worth trying (`--slots-snmr 16`).
 - **The profile** is about 200 Occam solves per site on one core and is most of `post`. In Nov it took 20–25 min; in the Dec smoke runs it took 40 min (BDU) to 68 min (UDF SMR_UD21). It doesn't shrink at smoke sample counts. The `post` default is 120 min a task (170 min walltime for one wave).
+- **The profile is threaded** (`julia -t`, `PROFILE_THREADS`, from `--threads-post`, default 4). Only independent fits run side by side: the starts of one fit, the two halves of the sweep, and the edge bisections. The polish stays node by node, so the result is the serial result bit for bit. Post therefore packs 12 sites per node at 4 cores each, not 24 at 1.
 - **Unused walltime isn't charged,** so the per-task estimates err long.

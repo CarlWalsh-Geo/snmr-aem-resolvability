@@ -29,7 +29,19 @@ include(joinpath(@__DIR__, "..", "common", "stage_prelude.jl"))
 # NOTHING HERE USES A POSTERIOR OR A PRIOR. That is the point of the gate: every
 # objection that can be raised about the sampler lands somewhere else.
 
-using JLD2, Printf, Statistics, DelimitedFiles
+using JLD2, Printf, Statistics, DelimitedFiles, LinearAlgebra
+
+# THREADS (julia -t N; run_task.sh passes PROFILE_THREADS). Only work that is
+# INDEPENDENT runs concurrently, so the result is the serial result bit for bit:
+#   * the starts of one constrained fit (best-of, chosen in start order),
+#   * the upward and downward halves of the sweep, once the centre node is in,
+#   * the band-edge bisections (each reads the finished profile, writes nothing).
+# The polish stays a node-by-node walk, because each node starts from the one
+# just polished before it. Every concurrent fit needs its own operator: a fit
+# overwrites the operator's residual and Jacobian. With one thread this is the
+# old serial code path.
+const NT = Threads.nthreads()
+NT > 1 && BLAS.set_num_threads(1)   # small solves; threads above BLAS, not inside
 
 include(joinpath(COMMON, "aem_lib.jl"))
 
@@ -105,6 +117,9 @@ function profile_site(field_id; grid = build_grid())
     ndata = length(aem.res)
     zall = grid.zall
     R = makeR1(n); m0 = fill(-2.0, n)
+    # one operator per thread, lent out per fit
+    pool = Channel{typeof(aem)}(NT)
+    put!(pool, aem); for _ in 2:NT; put!(pool, deepcopy(aem)); end
     fixidx = findall(z -> za <= z <= zb, zall)
     isempty(fixidx) && (println("  window has no AEM cells"); return nothing)
 
@@ -152,8 +167,27 @@ function profile_site(field_id; grid = build_grid())
     χprof = fill(NaN, npts); models = Vector{Vector{Float64}}(undef, npts)
     nbd = zeros(Int, npts)
     i0 = argmin(abs.(lt .- log10(σ_unc)))
-    fitval(lv, starts) = occam_multi(aem, starts, m0, R, ndata; fixidx = fixidx,
-                                     fixval = lv, mode = :minimise, ctype = :uniform)
+    # occam_multi with its starts run concurrently: same fits, and the winner is
+    # picked by the same rule (first start in order with the lowest chi2)
+    function fit1(lv, s)
+        a = take!(pool)
+        try
+            occam(a, s, m0, R, ndata; fixidx = fixidx, fixval = lv,
+                  mode = :minimise, ctype = :uniform)
+        finally
+            put!(pool, a)
+        end
+    end
+    function fitval(lv, starts)
+        NT == 1 && return occam_multi(aem, starts, m0, R, ndata; fixidx = fixidx,
+                                      fixval = lv, mode = :minimise, ctype = :uniform)
+        res = fetch.([Threads.@spawn fit1(lv, s) for s in starts])
+        bm = copy(first(starts)); bχ = Inf
+        for (m, χ) in res
+            χ < bχ && (bm = m; bχ = χ)
+        end
+        bm, bχ
+    end
     t0 = time()
     if REPOLISH && isfile(done)
         P0 = load(done)
@@ -163,11 +197,19 @@ function profile_site(field_id; grid = build_grid())
         @printf("  repolishing a stored profile (chi2 min %.2f), up to %d passes\n",
                 minimum(filter(isfinite, χprof)), MAXPASS); flush(stdout)
     else
-        for i in vcat(i0:npts, reverse(1:i0-1))
-            prev = i == i0 ? mu : (i > i0 ? models[i-1] : models[i+1])
-            m, χ = fitval(lt[i], [prev, mu])
-            χprof[i] = χ; models[i] = m; nbd[i] = nbound(m)
+        # the centre node first; then the walk up and the walk down, which
+        # share nothing but it, side by side
+        function walk(ii)
+            for i in ii
+                prev = i == i0 ? mu : (i > i0 ? models[i-1] : models[i+1])
+                m, χ = fitval(lt[i], [prev, mu])
+                χprof[i] = χ; models[i] = m; nbd[i] = nbound(m)
+            end
         end
+        walk(i0:i0)
+        up = Threads.@spawn walk(i0+1:npts)
+        walk(i0-1:-1:1)
+        wait(up)
     end
     # Convergence is judged on the points that can MOVE THE BAND, not on the
     # whole grid. The far, strongly-rejected points sit at chi2 in the
@@ -238,7 +280,7 @@ function profile_site(field_id; grid = build_grid())
         @printf("  fixed at ANY conductivity on this grid without exceeding the level\n")
     else
         ilo, ihi = minimum(adm), maximum(adm)
-        function bisect(i_in, i_out, level = rlevel)
+        function bisect_run(i_in, i_out, level)
             lin, lout = lt[i_in], lt[i_out]
             m_in, m_out = models[i_in], models[i_out]
             χin, χout = χprof[i_in], χprof[i_out]
@@ -255,6 +297,22 @@ function profile_site(field_id; grid = build_grid())
             end
             10^lin, abs(χout - χin)
         end
+        # Every bisection the absolute and relative bands will ask for, started
+        # together. Each reads only the finished profile, so running them side
+        # by side changes nothing. bisect() collects one, or computes it if the
+        # list below missed it.
+        pending = Dict{Tuple{Int,Int,Float64},Task}()
+        want(i_in, i_out, level) = (haskey(pending, (i_in, i_out, level)) ||
+            (pending[(i_in, i_out, level)] = Threads.@spawn bisect_run(i_in, i_out, level)))
+        for level in (rlevel, rlevel_rel)
+            a = findall(i -> isfinite(χprof[i]) && χprof[i] <= level && nbd[i] == 0, 1:npts)
+            isempty(a) && continue
+            l, h = minimum(a), maximum(a)
+            l > 1 && nbd[l - 1] == 0 && want(l, l - 1, level)
+            h < npts && nbd[h + 1] == 0 && want(h, h + 1, level)
+        end
+        bisect(i_in, i_out, level = rlevel) = haskey(pending, (i_in, i_out, level)) ?
+            fetch(pending[(i_in, i_out, level)]) : bisect_run(i_in, i_out, level)
         # An edge is only a chi2 crossing if the node OUTSIDE it is cleanly
         # rejected. If it is indeterminate, or there is no node outside at all,
         # the edge is a limit of the sweep or of the parameterisation and must

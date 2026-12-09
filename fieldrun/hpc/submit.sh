@@ -55,7 +55,10 @@ CFG=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); shift
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd)
 
 ENVSH=""; PROJ=""; PHASES=""; DRY=0; AFTER=""; STORAGE=""; WMAX=4; LOCAL=0; MONITOR=0
-SL_AEM=9; SL_SNMR=12; SL_POST=24; T_AEM=165; T_SNMR=12; T_POST=120; WV_AEM=1
+SL_AEM=9; SL_SNMR=12; SL_POST=12; T_AEM=165; T_SNMR=12; T_POST=120; WV_AEM=1
+# post: the profile step runs on TH_POST threads (run_aem_profile.jl), so a
+# post task holds TH_POST cores; 12 tasks x 4 threads fill a 48-core node
+TH_POST=4
 while [ $# -gt 0 ]; do
     case "$1" in
         --env) ENVSH=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
@@ -71,6 +74,7 @@ while [ $# -gt 0 ]; do
         --slots-aem) SL_AEM=$2; shift 2 ;;   --t-aem) T_AEM=$2; shift 2 ;;
         --slots-snmr) SL_SNMR=$2; shift 2 ;; --t-snmr) T_SNMR=$2; shift 2 ;;
         --slots-post) SL_POST=$2; shift 2 ;; --t-post) T_POST=$2; shift 2 ;;
+        --threads-post) TH_POST=$2; shift 2 ;;
         *) die "unknown option $1" ;;
     esac
 done
@@ -128,6 +132,7 @@ tasks() {
 }
 
 if [ $LOCAL = 1 ]; then
+    export PROFILE_THREADS=$TH_POST
     for ph in $PHASES; do
         tasks "$ph" > "$RUN/$ph.txt"
         case $ph in aem) sl=$SL_AEM ;; snmr) sl=$SL_SNMR ;; *) sl=$SL_POST ;; esac
@@ -145,7 +150,7 @@ spec() {
     case $1 in
         aem)   echo "$SL_AEM $T_AEM $((NCH_AEM + 1)) 1 6" ;;
         snmr)  echo "$SL_SNMR $T_SNMR $((NCH_SNMR + 1)) 2 7" ;;
-        post)  echo "$SL_POST $T_POST 1 1 4" ;;
+        post)  echo "$SL_POST $T_POST $TH_POST 1 4" ;;
         index) echo "1 15 1 1 4" ;;
     esac
 }
@@ -196,7 +201,7 @@ submit_phase() {
         local cmd=(qsub -P "$PROJ" -q normal -N "${NAME:0:8}_${base#${ph}_shard}${ph:0:1}"
                    -l "ncpus=$ncpu,mem=${mem}GB,jobfs=10GB,walltime=$h,storage=$STORAGE"
                    -o "$RUN/$base.pbs.log"
-                   -v "ENVSH=$ENVSH,CFG=$CFG,TASKLIST=$f,SLOTS=$s,TASKLOG=$TASKLOG,MONITOR=$MONITOR")
+                   -v "ENVSH=$ENVSH,CFG=$CFG,TASKLIST=$f,SLOTS=$s,TASKLOG=$TASKLOG,MONITOR=$MONITOR,PROFILE_THREADS=$TH_POST")
         [ -n "$deps" ] && cmd+=(-W "depend=afterany:$deps")
         cmd+=("$HERE/farm.pbs")
         if [ $DRY = 1 ]; then
