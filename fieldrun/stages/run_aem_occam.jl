@@ -34,6 +34,8 @@ function main()
     @printf("AEM depth grid: %d cells, 0 to %.1f m (last cell %.1f m thick)\n",
             length(grid.zall), grid.zbnd[end], grid.zbnd[end] - grid.zbnd[end-1])
     describe(); println()     # the system module says what it parsed
+    @printf("model limits: %.4g to %.4g S/m (%.3g to %.4g ohm.m)\n\n",
+            10^MODEL_BOUNDS.lo, 10^MODEL_BOUNDS.hi, 10^-MODEL_BOUNDS.hi, 10^-MODEL_BOUNDS.lo)
 
     rows = []
     for s in manifest()
@@ -86,6 +88,7 @@ function main()
             m_log10sigma = f.m, sigma = σz,
             chi2 = f.chi2, ndata = f.ndata, chi2n = f.chi2 / f.ndata,
             noise_scale = cal.scale, aem_system = AEM_SYSTEM, calrec...,
+            bounds_log10sigma = [MODEL_BOUNDS.lo, MODEL_BOUNDS.hi],
             d = g.d, sigma_d = g.σ, gate = g.gate, moment = g.moment, pred = pred,
             legacy...,
             height_m = s.height_m,

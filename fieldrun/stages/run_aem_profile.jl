@@ -71,9 +71,24 @@ const NBISECT = 14
 # unsafe in the direction that matters: it narrows the band and makes
 # certification too easy. It is not admissible either. It is INDETERMINATE, and
 # a band edge that abuts an indeterminate region is not a chi2 crossing.
+#
+# A node that PASSES with cells on the bound is admissible all the same: its
+# chi2 is an upper bound on the true minimum, and that upper bound is already
+# under the level. Only a node that FAILS with cells on the bound is
+# indeterminate. (Carl, 10 Dec 2026; before this, every node with a bound cell
+# was indeterminate, which at UD42 left a passing node outside the band.)
+#
+# --ceiling S/m: raise the model's conductivity ceiling (default 3.16 S/m) for
+# every fit, to test whether a node that fails with cells on the ceiling still
+# fails when they have room. Output goes to aem_profile_ceil<S/m>_<site>.jld2,
+# so the production profile is not touched.
 const WIDE = any(==("--wide"), ARGS)
-const SUF  = WIDE ? "_wide" : ""
-const BD   = Bounds()                 # the field default, (-4.0, 0.5) in log10 sigma
+const CEIL = let i = findfirst(==("--ceiling"), ARGS)
+    i === nothing ? nothing : parse(Float64, ARGS[i+1])
+end
+const SUF  = (WIDE ? "_wide" : "") * (CEIL === nothing ? "" : @sprintf("_ceil%g", CEIL))
+const BD   = CEIL === nothing ? MODEL_BOUNDS :   # [aem] rho_bounds_log10, else (-4.0, 0.5) in log10 sigma
+             Bounds(MODEL_BOUNDS.lo, log10(CEIL))
 const BTOL = 1e-9
 nbound(m) = count(x -> x <= BD.lo + BTOL || x >= BD.hi - BTOL, m)
 
@@ -132,7 +147,7 @@ function profile_site(field_id; grid = build_grid())
     abs(χstored - A["chi2"]) > 1e-6 * max(1.0, A["chi2"]) &&
         @printf("  NOTE: stored chi2 %.4f, re-evaluated %.4f — operator differs\n",
                 A["chi2"], χstored)
-    mu, χu = occam_multi(aem, [A["m_log10sigma"]], m0, R, ndata; mode = :minimise)
+    mu, χu = occam_multi(aem, [A["m_log10sigma"]], m0, R, ndata; mode = :minimise, bounds = BD)
     σ_unc = 10^mean(mu[fixidx])
 
     # Node spacing is preserved at the published value so a --wide profile is
@@ -173,14 +188,15 @@ function profile_site(field_id; grid = build_grid())
         a = take!(pool)
         try
             occam(a, s, m0, R, ndata; fixidx = fixidx, fixval = lv,
-                  mode = :minimise, ctype = :uniform)
+                  mode = :minimise, ctype = :uniform, bounds = BD)
         finally
             put!(pool, a)
         end
     end
     function fitval(lv, starts)
         NT == 1 && return occam_multi(aem, starts, m0, R, ndata; fixidx = fixidx,
-                                      fixval = lv, mode = :minimise, ctype = :uniform)
+                                      fixval = lv, mode = :minimise, ctype = :uniform,
+                                      bounds = BD)
         res = fetch.([Threads.@spawn fit1(lv, s) for s in starts])
         bm = copy(first(starts)); bχ = Inf
         for (m, χ) in res
@@ -193,6 +209,8 @@ function profile_site(field_id; grid = build_grid())
         P0 = load(done)
         lt = log10.(P0["targets"]); targets = P0["targets"]
         χprof = copy(P0["chi2_prof"]); M0 = P0["models"]
+        # the bound counts too, or a repolish would forget which nodes were pinned
+        nbd = haskey(P0, "nbound") ? copy(P0["nbound"]) : [nbound(M0[:, i]) for i in 1:length(targets)]
         for i in 1:length(targets); models[i] = M0[:, i]; end
         @printf("  repolishing a stored profile (chi2 min %.2f), up to %d passes\n",
                 minimum(filter(isfinite, χprof)), MAXPASS); flush(stdout)
@@ -258,16 +276,20 @@ function profile_site(field_id; grid = build_grid())
             rlevel, rlevel_rel, χref)
     @printf("  best fit %.4f per datum, so the relative level is %s\n",
             χref / ndata, rlevel_rel < rlevel ? "TIGHTER than the absolute" : "looser")
-    # THREE STATES. indet = the fit put cells on the model bound, so its chi2 is
-    # an upper bound and admissibility cannot be decided; adm = admissible and
-    # clean; the rest are cleanly rejected.
-    indet = findall(nbd .> 0)
-    adm   = findall(i -> isfinite(χprof[i]) && χprof[i] <= rlevel && nbd[i] == 0, 1:npts)
+    # THREE STATES, at a given level. A node's chi2 is an UPPER bound on the
+    # true minimum when the fit put cells on the model bound. Under the level,
+    # that settles it: admissible, bound or not. Over the level with cells on
+    # the bound: indeterminate, since room past the bound might have let it
+    # pass. Over the level with no cell on the bound: cleanly rejected.
+    passes(i, L) = isfinite(χprof[i]) && χprof[i] <= L
+    indet_at(i, L) = nbd[i] > 0 && !passes(i, L)
+    indet = findall(i -> indet_at(i, rlevel), 1:npts)
+    adm   = findall(i -> passes(i, rlevel), 1:npts)
+    npin_adm = count(i -> nbd[i] > 0, adm)
+    npin_adm > 0 && @printf("  %d admissible node(s) pass with cells on the model bound (counted admissible)\n", npin_adm)
     if !isempty(indet)
-        @printf("  %d of %d nodes INDETERMINATE (cells on the model bound), sigma %.5g to %.5g S/m\n",
+        @printf("  %d of %d nodes INDETERMINATE (fail, with cells on the model bound), sigma %.5g to %.5g S/m\n",
                 length(indet), npts, targets[minimum(indet)], targets[maximum(indet)])
-        nadm_ind = count(i -> isfinite(χprof[i]) && χprof[i] <= rlevel, indet)
-        nadm_ind > 0 && @printf("  of those, %d would have passed the chi2 level had they been trusted\n", nadm_ind)
     end
     edge_lo = edge_hi = NaN; lo_open = hi_open = false
     lo_dchi = hi_dchi = NaN
@@ -305,11 +327,11 @@ function profile_site(field_id; grid = build_grid())
         want(i_in, i_out, level) = (haskey(pending, (i_in, i_out, level)) ||
             (pending[(i_in, i_out, level)] = Threads.@spawn bisect_run(i_in, i_out, level)))
         for level in (rlevel, rlevel_rel)
-            a = findall(i -> isfinite(χprof[i]) && χprof[i] <= level && nbd[i] == 0, 1:npts)
+            a = findall(i -> passes(i, level), 1:npts)
             isempty(a) && continue
             l, h = minimum(a), maximum(a)
-            l > 1 && nbd[l - 1] == 0 && want(l, l - 1, level)
-            h < npts && nbd[h + 1] == 0 && want(h, h + 1, level)
+            l > 1 && !indet_at(l - 1, level) && want(l, l - 1, level)
+            h < npts && !indet_at(h + 1, level) && want(h, h + 1, level)
         end
         bisect(i_in, i_out, level = rlevel) = haskey(pending, (i_in, i_out, level)) ?
             fetch(pending[(i_in, i_out, level)]) : bisect_run(i_in, i_out, level)
@@ -321,7 +343,7 @@ function profile_site(field_id; grid = build_grid())
         if ilo == 1
             edge_lo = targets[1]; lo_open = true
             lo_reason = WIDE ? "grid floor = model bound" : "grid floor (sweep limit)"
-        elseif nbd[ilo - 1] > 0
+        elseif indet_at(ilo - 1, rlevel)
             edge_lo = targets[ilo]; lo_open = true
             lo_reason = "node below is indeterminate (on the model bound)"
         else
@@ -330,7 +352,7 @@ function profile_site(field_id; grid = build_grid())
         if ihi == npts
             edge_hi = targets[npts]; hi_open = true
             hi_reason = "grid ceiling (sweep limit)"
-        elseif nbd[ihi + 1] > 0
+        elseif indet_at(ihi + 1, rlevel)
             edge_hi = targets[ihi]; hi_open = true
             hi_reason = "node above is indeterminate (on the model bound)"
         else
@@ -349,7 +371,7 @@ function profile_site(field_id; grid = build_grid())
     edge_lo_rel = edge_hi_rel = NaN
     lo_open_rel = hi_open_rel = false
     lo_reason_rel = hi_reason_rel = "no admissible node on the grid"
-    let adm_r = findall(i -> isfinite(χprof[i]) && χprof[i] <= rlevel_rel && nbd[i] == 0, 1:npts)
+    let adm_r = findall(i -> passes(i, rlevel_rel), 1:npts)
         if isempty(adm_r)
             @printf("  RELATIVE: nothing admissible at chi2 <= %.2f (min %.2f)\n",
                     rlevel_rel, minimum(χprof))
@@ -359,7 +381,7 @@ function profile_site(field_id; grid = build_grid())
             if ilo_r == 1
                 edge_lo_rel = targets[1]; lo_open_rel = true
                 lo_reason_rel = WIDE ? "grid floor = model bound" : "grid floor (sweep limit)"
-            elseif nbd[ilo_r - 1] > 0
+            elseif indet_at(ilo_r - 1, rlevel_rel)
                 edge_lo_rel = targets[ilo_r]; lo_open_rel = true
                 lo_reason_rel = "node below is indeterminate (on the model bound)"
             else
@@ -368,7 +390,7 @@ function profile_site(field_id; grid = build_grid())
             if ihi_r == npts
                 edge_hi_rel = targets[npts]; hi_open_rel = true
                 hi_reason_rel = "grid ceiling (sweep limit)"
-            elseif nbd[ihi_r + 1] > 0
+            elseif indet_at(ihi_r + 1, rlevel_rel)
                 edge_hi_rel = targets[ihi_r]; hi_open_rel = true
                 hi_reason_rel = "node above is indeterminate (on the model bound)"
             else
@@ -381,7 +403,7 @@ function profile_site(field_id; grid = build_grid())
     end
 
     for (lbl, Δ) in zip(("68%", "95%", "99%"), DCHI)
-        ok = findall(i -> isfinite(χprof[i]) && χprof[i] <= ndata + Δ && nbd[i] == 0, 1:npts)
+        ok = findall(i -> passes(i, ndata + Δ), 1:npts)
         isempty(ok) ? @printf("    %-4s nothing on the grid\n", lbl) :
             @printf("    %-4s [%.5f, %.5f] S/m\n", lbl, targets[minimum(ok)], targets[maximum(ok)])
     end

@@ -23,6 +23,17 @@ else
 end
 include(joinpath(@__DIR__, "occam_udf.jl")); using .OccamUDF
 
+# THE MODEL'S LIMITS, one setting for every AEM fit. [aem] rho_bounds_log10 =
+# [lo, hi] in log10 ohm.m is the trans-D prior (run_aem_transd.jl), and when it
+# is set the Occam fit, the noise calibration and the forced profile use the
+# same range, so the deterministic and probabilistic inversions search the same
+# models. Absent, the Occam default stands (10,000 to 0.32 ohm.m) and the
+# trans-D keeps its own default; nothing written before this changes.
+const MODEL_BOUNDS = haskey(FCFG["aem"], "rho_bounds_log10") ?
+    let r = Float64.(FCFG["aem"]["rho_bounds_log10"])
+        Bounds(-r[2], -r[1])            # log10 rho -> log10 sigma, ends swap
+    end : Bounds()
+
 const HERE = @__DIR__
 # From [paths] aem_sounds, not beside this file. The stages were written
 # in the directory that held the soundings; in the repository they are
@@ -102,7 +113,7 @@ Smooth (Occam) fit with no constraint, from several uniform starts. Returns
 `(aem, m, chi2, ndata)` with `m` in log10 conductivity on `grid.zall`.
 """
 function fit_unconstrained(g, height; grid = build_grid(), σ_scale = 1.0,
-                           starts = (-2.6, -2.0, -1.4), bounds = Bounds(),
+                           starts = (-2.6, -2.0, -1.4), bounds = MODEL_BOUNDS,
                            m0val = -2.0)
     aem = build_operator(g, height;
                          grid = grid, calcjacobian = true, σ_scale = σ_scale)
@@ -165,12 +176,19 @@ smoothest fitting models pin none. A noise level calibrated to a bound-pinned
 model is calibrated to an overfit.
 """
 function calibrate_noise_twoterm(g, height; grid = build_grid(), tol = 0.02, maxit = 8,
-                                 fmin = 0.01, bounds = Bounds(), verbose = true)
+                                 fmin = 0.01, bounds = MODEL_BOUNDS, verbose = true)
     AEM_SYSTEM == "xcite" || error("the two-term noise calibration is written for XCite only")
     length(g.halt) == length(g.σ) ||
         error("no halt_pV column in the sounding file; the two-term calibration needs the measured floor")
     conv = sqrt.(max.(g.σ .^ 2 .- g.halt .^ 2, 0.0))       # the u*d term, as delivered
-    all(>(0), conv) || error("sigma_pV does not exceed halt_pV at every gate; cannot separate the terms")
+    # A gate whose data sit at the floor (resistive ground: late gates near zero,
+    # far below the measured floor, some negative) has a u*d term below the
+    # file's rounding of sigma_pV, so sigma_pV == halt_pV there and conv = 0.
+    # That gate's sigma is then the floor alone at any f, which is right. Only a
+    # file with NO convention term anywhere cannot be separated.
+    any(>(0), conv) || error("sigma_pV does not exceed halt_pV at any gate; cannot separate the terms")
+    nfloor = count(==(0), conv)
+    verbose && nfloor > 0 && @printf("    %d gate(s) at the measured floor (sigma_pV = halt_pV): sigma there is the floor alone\n", nfloor)
     σof(f) = sqrt.((f .* conv) .^ 2 .+ g.halt .^ 2)
     hist = NamedTuple[]
     f = 1.0
@@ -252,7 +270,7 @@ correction; only a minimum far above it does, and that is model error, which
 inflation is the honest way to absorb.
 """
 function calibrate_noise(g, height; grid = build_grid(), tol = 0.02, maxit = 6,
-                         bounds = Bounds(), verbose = true)
+                         bounds = MODEL_BOUNDS, verbose = true)
     scale = 1.0
     fit = nothing
     for it in 1:maxit
